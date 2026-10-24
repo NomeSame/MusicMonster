@@ -133,4 +133,8 @@
     <string name="library_options">Bibliotheksansicht und Sortierung</string>
     <string name="library_empty">Hier gibt es keine passenden Titel. Filter wechseln oder einen Ordner öffnen.</string>
     <string name="library_loading">Ordner wird eingelesen…</string>
+    <string name="library_search_hint">Suchen…</string>
+    <string name="library_search_clear">Suche löschen</string>
+    <string name="library_search_empty">Keine passenden Titel</string>
+    <string name="library_best_match">Beste Treffer</string>
 </resources>

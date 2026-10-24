@@ -133,4 +133,8 @@
     <string name="library_options">Library views and sorting</string>
     <string name="library_empty">No matching titles here. Change the filter or open a folder.</string>
     <string name="library_loading">Reading folder…</string>
+    <string name="library_search_hint">Search…</string>
+    <string name="library_search_clear">Clear search</string>
+    <string name="library_search_empty">No matching titles</string>
+    <string name="library_best_match">Best match</string>
 </resources>

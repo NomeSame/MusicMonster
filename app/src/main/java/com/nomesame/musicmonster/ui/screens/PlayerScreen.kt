@@ -127,7 +127,9 @@ fun PlayerScreen(
         if (selection.targetPlaylistId != null) expanded = true
         viewModel.songSelection.finish()
     }
-    BackHandler(enabled = !selection.active && library.canGoBack) { viewModel.library.back() }
+    BackHandler(enabled = !selection.active && (library.canGoBack || library.query.isNotEmpty())) {
+        if (library.query.isNotEmpty()) viewModel.library.setQuery("") else viewModel.library.back()
+    }
     LaunchedEffect(selection.active, selection.targetPlaylistId) {
         if (selection.active && selection.targetPlaylistId != null) viewModel.library.showAll()
     }
@@ -142,7 +144,9 @@ fun PlayerScreen(
     }
     val swipePagerState = rememberPagerState(initialPage = 1, pageCount = { 3 })
     val listState = rememberLazyListState()
-    LaunchedEffect(library.preset, library.browsing, library.folder?.id) { listState.scrollToItem(0) }
+    LaunchedEffect(library.preset, library.browsing, library.folder?.id, library.query, library.searching) {
+        listState.scrollToItem(0)
+    }
 
     LaunchedEffect(playing, isScrubbing) {
         while (playing && !isScrubbing) {
@@ -155,7 +159,7 @@ fun PlayerScreen(
     // sit at the top after the app was fully closed and reopened.
     var didInitialScroll by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(currentId, visibleSongs) {
-        if (!didInitialScroll && currentId != null && visibleSongs.isNotEmpty()) {
+        if (!didInitialScroll && library.query.isBlank() && currentId != null && visibleSongs.isNotEmpty()) {
             val idx = visibleSongs.indexOfFirst { it.id == currentId }
             if (idx >= 0) listState.scrollToItem(idx + library.folders.size)
             didInitialScroll = true
@@ -247,6 +251,10 @@ fun PlayerScreen(
                     seekButtonsEnabled, viewModel::setSeekButtonsEnabled)
             }
 
+            com.nomesame.musicmonster.ui.components.LibrarySearchHeader(
+                library, iconGlow, textWarm, !selection.active, onPickFolder,
+                viewModel.library::back, viewModel.library::setQuery)
+
             AnimatedContent(
                 targetState = selection.active,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).animateContentSize(),
@@ -274,7 +282,7 @@ fun PlayerScreen(
                     )
                 } else {
                     com.nomesame.musicmonster.ui.components.LibraryToolbar(library, iconGlow, textWarm,
-                        onPickFolder, viewModel.library::back, viewModel.library::showAll,
+                        viewModel.library::showAll,
                         viewModel.library::toggleFolders, viewModel.library::nextPreset,
                         viewModel.library::setPreset)
                 }
@@ -421,7 +429,7 @@ fun PlayerScreen(
                             if (selection.active) viewModel.songSelection.toggle(song.id)
                             else viewModel.songSelection.start(song.id)
                         }, scanning = libraryScanning)
-                    if (libraryScanning) {
+                    if (libraryScanning || library.searching) {
                         androidx.compose.material3.LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth().testTag("library_loading"), color = iconGlow)
                     }

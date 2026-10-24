@@ -24,4 +24,6 @@ data class LibraryView(
     val rootName: String? = null,
     val canBrowse: Boolean = false,
     val canGoBack: Boolean = false,
+    val query: String = "",
+    val searching: Boolean = false,
 )

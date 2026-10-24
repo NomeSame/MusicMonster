@@ -39,7 +39,11 @@ fun LibrarySongList(view: LibraryView, listState: LazyListState, currentId: Stri
                 }
             }
             if (view.songs.isEmpty()) item(key = "empty") {
-                Text(stringResource(if (scanning) R.string.library_loading else R.string.library_empty), color = muted,
+                Text(stringResource(when {
+                    scanning || view.searching -> R.string.library_loading
+                    view.query.isNotBlank() -> R.string.library_search_empty
+                    else -> R.string.library_empty
+                }), color = muted,
                     modifier = Modifier.padding(vertical = 24.dp).testTag("library_empty"))
             }
             items(view.songs, key = { "song:${it.id}" }) { song ->

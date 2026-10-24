@@ -7,6 +7,8 @@ import com.nomesame.musicmonster.data.LibrarySettingsRepository
 import com.nomesame.musicmonster.model.*
 import com.nomesame.musicmonster.state.LibraryController
 import org.junit.Assert.*
+import kotlinx.coroutines.*
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,6 +21,8 @@ class LibraryControllerTest {
     private val root = LibraryFolder("root", null, "Music", listOf("Music"))
     private val band = LibraryFolder("band", "root", "Heilung", listOf("Music", "Heilung"))
     private val catalog = LibraryCatalog(folders = listOf(root, band), rootId = "root")
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    @After fun cleanup() { scope.cancel() }
     private lateinit var settings: LibrarySettingsRepository
     @Before fun setup() {
         val prefs = ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("library_test", 0)
@@ -26,7 +30,7 @@ class LibraryControllerTest {
         settings = LibrarySettingsRepository(prefs)
     }
     @Test fun durationUpdatesKeepFolderPresetAndDisplayOrderWithoutRewritingSettings() {
-        val c = LibraryController(settings, SavedStateHandle())
+        val c = LibraryController(settings, SavedStateHandle(), scope)
         val audio = Song("audio", "A", android.net.Uri.parse("content://owned/a"), 0,
             "A.mp3", android.net.Uri.parse(band.id), "audio/mpeg", band.path)
         val video = audio.copy(id = "video", title = "V", fileName = "V.mp4", mimeType = "video/mp4")
@@ -47,12 +51,12 @@ class LibraryControllerTest {
     }
     @Test fun navigationBackAllAndPresetSurviveRecreation() {
         val saved = SavedStateHandle()
-        val c = LibraryController(settings, saved)
+        val c = LibraryController(settings, saved, scope)
         c.update(catalog)
         assertFalse(c.view.value.browsing)
         assertEquals(LibraryPreset.VIDEOS_FIRST, c.view.value.preset)
         c.toggleFolders(); c.open("band"); c.setPreset(LibraryPreset.AUDIO_FIRST)
-        val restored = LibraryController(settings, SavedStateHandle(mapOf("library_root" to saved.get<String>("library_root"), "library_folder" to saved.get<String>("library_folder"))))
+        val restored = LibraryController(settings, SavedStateHandle(mapOf("library_root" to saved.get<String>("library_root"), "library_folder" to saved.get<String>("library_folder"))), scope)
         restored.update(catalog)
         assertEquals(band, restored.view.value.folder)
         assertEquals(LibraryPreset.AUDIO_FIRST, restored.view.value.preset)
@@ -63,7 +67,7 @@ class LibraryControllerTest {
         assertEquals(LibraryPreset.VIDEOS_FIRST, restored.view.value.preset)
     }
     @Test fun cannotOpenForeignFolderAndReloadOrRootChangeCannotLeaveStalePath() {
-        val c = LibraryController(settings, SavedStateHandle())
+        val c = LibraryController(settings, SavedStateHandle(), scope)
         c.update(catalog); c.toggleFolders(); c.open("forged")
         assertEquals(root, c.view.value.folder)
         c.open("band"); c.update(catalog.copy(folders = listOf(root)))
@@ -77,9 +81,9 @@ class LibraryControllerTest {
         prefs.edit().putInt("library_preset", 7).putString("library_browse_folders", "bad").commit()
         assertEquals(LibraryPreset.VIDEOS_FIRST, settings.preset())
         assertFalse(settings.browsing())
-        val c = LibraryController(settings, SavedStateHandle())
+        val c = LibraryController(settings, SavedStateHandle(), scope)
         c.update(catalog); c.toggleFolders(); c.open("band"); c.nextPreset()
-        val fresh = LibraryController(settings, SavedStateHandle())
+        val fresh = LibraryController(settings, SavedStateHandle(), scope)
         fresh.update(catalog)
         assertEquals(root, fresh.view.value.folder)
         assertEquals(LibraryPreset.AUDIO_FIRST, fresh.view.value.preset)

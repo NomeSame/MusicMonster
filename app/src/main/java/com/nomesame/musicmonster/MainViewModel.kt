@@ -55,7 +55,7 @@ class MainViewModel(application: Application, savedState: SavedStateHandle = Sav
     private val playlistRepository = PlaylistRepository(prefs, application.contentResolver)
     private val songRepository = SongRepository(application, prefs)
     val library = com.nomesame.musicmonster.state.LibraryController(
-        com.nomesame.musicmonster.data.LibrarySettingsRepository(prefs), savedState)
+        com.nomesame.musicmonster.data.LibrarySettingsRepository(prefs), savedState, viewModelScope)
     private var libraryCatalog = com.nomesame.musicmonster.model.LibraryCatalog()
     private val libraryLoader = com.nomesame.musicmonster.state.LibraryLoadController(
         viewModelScope, songRepository::observeCatalog,
