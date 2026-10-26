@@ -37,6 +37,7 @@ class PlaybackConnection(
     private lateinit var pollRunnable: Runnable
     private var callback: MediaControllerCompat.Callback? = null
     private var connected = false
+    private var notifiedAudioSessionId: Int? = null
 
     private val _isReady = MutableStateFlow(false)
     val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
@@ -61,8 +62,8 @@ class PlaybackConnection(
 
     /**
      * Invoked with the audio session id when it becomes available (from the
-     * initial extras and on every extras change with a non-zero id). Used to
-     * (re)build the equalizer.
+     * initial extras and actual id changes, including 0 for teardown).
+     * Repeated READY/metadata extras must not rebuild native audio effects.
      */
     var onAudioSession: ((Int) -> Unit)? = null
 
@@ -140,10 +141,10 @@ class PlaybackConnection(
 
             override fun onExtrasChanged(extras: Bundle?) {
                 if (mediaController !== controller) return
-                // Forward 0 too: it is the "audio session released" signal the
-                // equalizer needs in order to free its native effects. Dropping
-                // it here made that teardown path unreachable.
-                onAudioSession?.invoke(extras?.getInt("audio_session_id") ?: 0)
+                // An unrelated extras bundle is not an audio-session teardown.
+                if (extras?.containsKey("audio_session_id") == true) {
+                    notifyAudioSession(extras.getInt("audio_session_id"))
+                }
             }
 
             override fun onSessionDestroyed() {
@@ -168,7 +169,7 @@ class PlaybackConnection(
         _duration.value = controller.metadata
             ?.getLong(MediaMetadataCompat.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
         _position.value = (controller.playbackState?.position ?: 0L).coerceAtLeast(0L)
-        onAudioSession?.invoke(controller.extras?.getInt("audio_session_id") ?: 0)
+        notifyAudioSession(controller.extras?.getInt("audio_session_id") ?: 0)
         _isReady.value = true
     }
 
@@ -192,7 +193,15 @@ class PlaybackConnection(
         _nowPlayingId.value = null
         _duration.value = 0L
         _position.value = 0L
-        if (hadController) onAudioSession?.invoke(0)
+        if (hadController) notifyAudioSession(0)
+        notifiedAudioSessionId = null // A new controller must seed its own session.
+    }
+
+    private fun notifyAudioSession(id: Int) {
+        val normalized = id.coerceAtLeast(0)
+        if (notifiedAudioSessionId == normalized) return
+        notifiedAudioSessionId = normalized
+        onAudioSession?.invoke(normalized)
     }
 
     /** Refreshes [position] from the controller (called by the 1s UI poller). */

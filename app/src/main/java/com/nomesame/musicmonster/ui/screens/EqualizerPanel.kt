@@ -23,10 +23,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextAlign
@@ -38,7 +35,7 @@ import androidx.compose.ui.unit.dp
 /**
  * Stateless equalizer + bass-boost panel. All state is hoisted: the caller
  * supplies the current [equalizer]/[bassBoost] effects, the observable band
- * state, and the [buildPresetLevels] pure function.
+ * state and a preset-selection callback. The controller applies each preset once.
  *
  * [audioSessionId] is not read in the body; it is passed so that reading it at
  * the call site drives recomposition when the audio session (and therefore the
@@ -55,15 +52,13 @@ fun EqualizerPanel(
     eqEnabled: Boolean,
     onEqEnabledChanged: (Boolean) -> Unit,
     eqBandLevels: MutableList<Int>,
-    eqBandCount: MutableState<Int>,
     eqBandHz: List<Int>,
     bassBoostEnabled: Boolean,
     onBassBoostEnabled: (Boolean) -> Unit,
     bassBoostStrength: Int,
     onBassBoostStrength: (Int) -> Unit,
     presetLabel: String,
-    buildPresetLevels: (String, Equalizer) -> List<Int>,
-    onPresetSelected: (String, List<Int>) -> Unit
+    onPresetSelected: (String) -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -129,7 +124,7 @@ fun EqualizerPanel(
                 presets.take(3).forEach { label ->
                     Button(
                         modifier = Modifier.weight(1f),
-                        onClick = { onPresetSelected(label, buildPresetLevels(label, equalizer)) }
+                        onClick = { onPresetSelected(label) }
                     ) {
                         ControlLabel(text = localizedPreset(label))
                     }
@@ -142,7 +137,7 @@ fun EqualizerPanel(
                 presets.drop(3).forEach { label ->
                     Button(
                         modifier = Modifier.weight(1f),
-                        onClick = { onPresetSelected(label, buildPresetLevels(label, equalizer)) }
+                        onClick = { onPresetSelected(label) }
                     ) {
                         ControlLabel(text = localizedPreset(label))
                     }
@@ -204,35 +199,11 @@ fun EqualizerPanel(
         } ?: return@Column
         val (bandCount, minLevel, maxLevel) = bandInfo
 
-        // Side effect, not composition work: this used to run on every
-        // recomposition, and PlayerScreen recomposes once a second from the
-        // position ticker — one AudioFX IPC per band per second while the
-        // panel is open.
-        LaunchedEffect(equalizer, bandCount) {
-            runCatching {
-                if (eqBandCount.value != bandCount || eqBandLevels.size != bandCount) {
-                    eqBandLevels.clear()
-                    repeat(bandCount) { bandIndex ->
-                        eqBandLevels.add(equalizer.getBandLevel(bandIndex.toShort()).toInt())
-                    }
-                    eqBandCount.value = bandCount
-                } else {
-                    for (bandIndex in 0 until bandCount) {
-                        equalizer.setBandLevel(
-                            bandIndex.toShort(),
-                            eqBandLevels[bandIndex].toShort()
-                        )
-                    }
-                }
-            }
-        }
-
         repeat(bandCount) { bandIndex ->
             val band = bandIndex.toShort()
             val centerHz = eqBandHz.getOrNull(bandIndex)
                 ?: runCatching { (equalizer.getCenterFreq(band) / 1000).toInt() }.getOrDefault(0)
-            // The LaunchedEffect above fills eqBandLevels asynchronously, so on
-            // the first frame it can still be shorter than bandCount.
+            // Initialization belongs to the controller; tolerate a missing band in the view.
             val level = eqBandLevels.getOrNull(bandIndex) ?: 0
 
             Text(
@@ -272,15 +243,13 @@ private fun EqualizerPanelPreview() {
         eqEnabled = true,
         onEqEnabledChanged = {},
         eqBandLevels = remember { mutableStateListOf() },
-        eqBandCount = remember { mutableStateOf(0) },
         eqBandHz = emptyList(),
         bassBoostEnabled = false,
         onBassBoostEnabled = {},
         bassBoostStrength = 600,
         onBassBoostStrength = {},
         presetLabel = "Flat",
-        buildPresetLevels = { _, _ -> emptyList() },
-        onPresetSelected = { _, _ -> }
+        onPresetSelected = {}
     )
 }
 

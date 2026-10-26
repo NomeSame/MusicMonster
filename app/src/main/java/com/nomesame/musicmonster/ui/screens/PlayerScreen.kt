@@ -348,33 +348,13 @@ fun PlayerScreen(
                                         eqEnabled = equalizerController.eqEnabled.value,
                                         onEqEnabledChanged = { equalizerController.eqEnabled.value = it },
                                         eqBandLevels = equalizerController.eqBandLevels,
-                                        eqBandCount = equalizerController.eqBandCount,
                                         eqBandHz = equalizerController.eqBandHz,
                                         bassBoostEnabled = equalizerController.bassBoostEnabled.value,
                                         onBassBoostEnabled = { equalizerController.bassBoostEnabled.value = it },
                                         bassBoostStrength = equalizerController.bassBoostStrength.value,
                                         onBassBoostStrength = { equalizerController.bassBoostStrength.value = it },
                                         presetLabel = equalizerController.eqPresetLabel.value,
-                                        buildPresetLevels = { label, eq ->
-                                            equalizerController.buildPresetLevels(label, eq)
-                                        },
-                                        onPresetSelected = { label, levels ->
-                                            equalizerController.eqPresetLabel.value = label
-                                            if (levels.isNotEmpty()) {
-                                                equalizerController.eqBandLevels.clear()
-                                                equalizerController.eqBandLevels.addAll(levels)
-                                                equalizerController.eqBandCount.value = levels.size
-                                                val eq = equalizerController.equalizer
-                                                if (eq != null) {
-                                                    val range = eq.bandLevelRange
-                                                    for (bandIndex in levels.indices) {
-                                                        val band = bandIndex.toShort()
-                                                        val level = levels[bandIndex].toShort()
-                                                        eq.setBandLevel(band, level.coerceIn(range[0], range[1]))
-                                                    }
-                                                }
-                                            }
-                                        }
+                                        onPresetSelected = { equalizerController.selectPreset(it) }
                                     )
                                 }
                                 else -> Box(modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 80.dp, bottom = 16.dp)) {

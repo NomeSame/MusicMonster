@@ -230,17 +230,7 @@ class MainViewModel(application: Application, savedState: SavedStateHandle = Sav
     fun connectPlayback() {
         if (connected) return
         connected = true
-        playbackConnection.onAudioSession = { id ->
-            equalizerController.audioSessionId.value = id
-            if (id != 0) {
-                equalizerController.setupForSession(id)
-            } else {
-                // ExoPlayer released its audio session (id -> 0). setupForSession(0)
-                // releases the Equalizer/BassBoost and nulls them; without this the
-                // effects would leak on the orphaned session.
-                equalizerController.setupForSession(0)
-            }
-        }
+        playbackConnection.onAudioSession = equalizerController::setupForSession
         playbackConnection.connect(
             tokenProvider = { MusicService.sessionToken },
             onUnavailable = {

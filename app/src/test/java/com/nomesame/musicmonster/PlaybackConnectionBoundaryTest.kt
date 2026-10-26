@@ -67,6 +67,30 @@ class PlaybackConnectionBoundaryTest {
         assertEquals(listOf(42), ids)
         assertEquals(1, shadowController().callbacks.size)
     }
+    @Test fun duplicateAudioExtrasDoNotReinitializeEffects() {
+        val ids = mutableListOf<Int>()
+        connection.onAudioSession = ids::add
+        connect()
+        repeat(5) {
+            shadowController().callbacks.single().onExtrasChanged(Bundle().apply { putInt("audio_session_id", 42) })
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertEquals(listOf(42), ids)
+        shadowController().callbacks.single().onExtrasChanged(Bundle().apply { putInt("audio_session_id", 43) })
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(42, 43), ids)
+        shadowController().callbacks.single().onExtrasChanged(Bundle().apply { putInt("audio_session_id", 0) })
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(42, 43, 0), ids)
+    }
+    @Test fun unrelatedExtrasCannotTearDownTheAudioEffects() {
+        val ids = mutableListOf<Int>()
+        connection.onAudioSession = ids::add
+        connect()
+        shadowController().callbacks.single().onExtrasChanged(Bundle().apply { putString("other", "value") })
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(42), ids)
+    }
     @Test fun disconnectUnregistersCallbacksAndClearsPlayback() {
         connect()
         val controller = shadowController()

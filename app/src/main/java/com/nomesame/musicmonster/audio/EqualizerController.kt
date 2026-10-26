@@ -13,7 +13,10 @@ import androidx.compose.runtime.mutableStateOf
  * State is exposed as Compose snapshot state so UI observing it recomposes.
  * The effect objects are reassigned only from within this controller.
  */
-class EqualizerController {
+class EqualizerController(
+    private val createEqualizer: (Int) -> Equalizer = { Equalizer(0, it) },
+    private val createBassBoost: (Int) -> BassBoost = { BassBoost(0, it) },
+) {
 
     val audioSessionId = mutableStateOf(0)
     val eqEnabled = mutableStateOf(true)
@@ -28,13 +31,10 @@ class EqualizerController {
         private set
     var bassBoost: BassBoost? = null
         private set
+    private var boundSessionId = 0
+    private var lastPresetReadback: List<Int>? = null
 
-    /**
-     * Preset curve for [label]. Every call into [equalizer] here goes through
-     * the OEM AudioFX implementation, which is free to throw (dead session,
-     * vendor effect that reports presets it can't apply); a preset button must
-     * never be able to crash the app, so failures fall back to a flat curve.
-     */
+    /** Reads device bounds only; calculating a curve must never select a native preset. */
     fun buildPresetLevels(label: String, equalizer: Equalizer): List<Int> =
         runCatching { buildPresetLevelsUnsafe(label, equalizer) }
             .getOrElse { List(eqBandCount.value.coerceAtLeast(0)) { 0 } }
@@ -42,27 +42,41 @@ class EqualizerController {
     private fun buildPresetLevelsUnsafe(label: String, equalizer: Equalizer): List<Int> {
         val bandCount = equalizer.numberOfBands.toInt()
         val range = equalizer.bandLevelRange
+        require(bandCount > 0 && range.size >= 2 && range[0] <= range[1])
         val minLevel = range[0].toInt()
         val maxLevel = range[1].toInt()
         val curve = curveFor(label, minLevel, maxLevel)
-
-        if (equalizer.numberOfPresets > 0) {
-            for (i in 0 until equalizer.numberOfPresets) {
-                val preset = i.toShort()
-                val name = equalizer.getPresetName(preset).lowercase(Locale.ROOT)
-                if (name.contains(label.lowercase(Locale.ROOT))) {
-                    equalizer.usePreset(preset)
-                    return List(bandCount) { bandIndex ->
-                        equalizer.getBandLevel(bandIndex.toShort()).toInt()
-                    }
-                }
-            }
-        }
-
         return List(bandCount) { bandIndex ->
             val idx = (bandIndex.toFloat() / (bandCount - 1).coerceAtLeast(1)).times(4).toInt()
                 .coerceIn(0, 4)
             curve[idx].coerceIn(minLevel, maxLevel)
+        }
+    }
+
+    /** One complete band update; no OEM preset selection, enable toggle or handle recreation. */
+    fun selectPreset(label: String): Boolean {
+        val name = listOf("Metal", "Rock", "Classic", "Flat", "Pop")
+            .firstOrNull { it.equals(label, ignoreCase = true) } ?: return false
+        val eq = equalizer ?: return false
+        return try {
+            val levels = buildPresetLevelsUnsafe(name, eq)
+            if (levels.isEmpty()) return false
+            if (eqPresetLabel.value == name && eqBandLevels.toList() == lastPresetReadback) return true
+            val settings = Equalizer.Settings().apply {
+                curPreset = (-1).toShort()
+                numBands = levels.size.toShort()
+                bandLevels = levels.map(Int::toShort).toShortArray()
+            }
+            eq.properties = settings
+            // Some AudioFX engines quantize millibels. Display/cache the accepted gains, not our request.
+            val applied = List(levels.size) { eq.getBandLevel(it.toShort()).toInt() }
+            eqBandLevels.clear(); eqBandLevels.addAll(applied)
+            lastPresetReadback = applied
+            eqBandCount.value = levels.size
+            eqPresetLabel.value = name
+            true
+        } catch (_: RuntimeException) {
+            false // Keep the last successful selection if the device rejects the write.
         }
     }
 
@@ -92,43 +106,54 @@ class EqualizerController {
     }
 
     fun setupForSession(sessionId: Int) {
-        equalizer?.release()
+        val target = sessionId.coerceAtLeast(0)
+        if (target == boundSessionId) return
+        boundSessionId = target
+        lastPresetReadback = null
+        audioSessionId.value = target
+        runCatching { equalizer?.release() }
         equalizer = null
-        bassBoost?.release()
+        runCatching { bassBoost?.release() }
         bassBoost = null
-        if (sessionId == 0) return
+        if (target == 0) return // Never attach an insert effect to global session 0.
+        var pendingEq: Equalizer? = null
         try {
-            val eq = Equalizer(0, sessionId)
-            eq.enabled = eqEnabled.value
+            val eq = createEqualizer(target).also { pendingEq = it }
+            eq.enabled = false
             val bandCount = eq.numberOfBands.toInt()
             val range = eq.bandLevelRange
-            if (eqBandLevels.size != bandCount || eqBandCount.value != bandCount) {
-                eqBandLevels.clear()
-                eqBandHz.clear()
-                repeat(bandCount) { bandIndex ->
-                    val band = bandIndex.toShort()
-                    eqBandLevels.add(eq.getBandLevel(band).toInt())
-                    eqBandHz.add((eq.getCenterFreq(band) / 1000).toInt())
-                }
-                eqBandCount.value = bandCount
+            require(bandCount > 0 && range.size >= 2 && range[0] <= range[1])
+            val levels = if (eqBandLevels.size == bandCount && eqBandCount.value == bandCount) {
+                eqBandLevels.toList()
             } else {
-                for (bandIndex in 0 until bandCount) {
-                    val band = bandIndex.toShort()
-                    val level = eqBandLevels[bandIndex]
-                    eq.setBandLevel(band, level.toShort().coerceIn(range[0], range[1]))
-                }
+                // "Flat" is our neutral default, not the OEM engine's last/default gains.
+                if (eqPresetLabel.value.equals("Flat", ignoreCase = true)) List(bandCount) { 0 }
+                else buildPresetLevels(eqPresetLabel.value, eq)
             }
+            val clamped = List(bandCount) { i ->
+                levels.getOrElse(i) { 0 }.coerceIn(range[0].toInt(), range[1].toInt())
+            }
+            val frequencies = List(bandCount) { (eq.getCenterFreq(it.toShort()) / 1000).toInt() }
+            clamped.forEachIndexed { i, level -> eq.setBandLevel(i.toShort(), level.toShort()) }
+            eq.enabled = eqEnabled.value // Apply every gain before making the effect audible.
+            eqBandLevels.clear(); eqBandLevels.addAll(clamped)
+            eqBandHz.clear(); eqBandHz.addAll(frequencies)
+            eqBandCount.value = bandCount
             equalizer = eq
         } catch (_: Throwable) {
+            runCatching { pendingEq?.release() }
             equalizer = null
         }
 
+        var pendingBoost: BassBoost? = null
         try {
-            val bb = BassBoost(0, sessionId)
+            val bb = createBassBoost(target).also { pendingBoost = it }
+            bb.enabled = false
+            bb.setStrength(bassBoostStrength.value.coerceIn(0, 1000).toShort())
             bb.enabled = bassBoostEnabled.value
-            bb.setStrength(bassBoostStrength.value.toShort())
             bassBoost = bb
         } catch (_: Throwable) {
+            runCatching { pendingBoost?.release() }
             bassBoost = null
         }
     }
