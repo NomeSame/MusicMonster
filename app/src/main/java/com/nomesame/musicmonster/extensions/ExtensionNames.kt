@@ -13,7 +13,12 @@ object ExtensionNames {
         if (name.lowercase() !in names) return name
         val stem = name.substringBeforeLast('.')
         val suffix = name.substringAfterLast('.')
-        return (1..9999).asSequence().map { "$stem ($it).$suffix" }
+        return (1..9999).asSequence().map {
+            val ending = " ($it).$suffix"
+            var prefix = stem.take(180 - ending.length)
+            if (prefix.lastOrNull()?.isHighSurrogate() == true) prefix = prefix.dropLast(1)
+            prefix + ending
+        }
             .first { it.lowercase() !in names }
     }
 }

@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.annotation.OptIn
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.SavedStateHandle
@@ -28,6 +29,8 @@ import com.nomesame.musicmonster.data.stringOr
 import com.nomesame.musicmonster.data.unitFloat
 import com.nomesame.musicmonster.data.PlaylistCodec
 import com.nomesame.musicmonster.model.Playlist
+import com.nomesame.musicmonster.model.PlaylistTransferNotice
+import com.nomesame.musicmonster.model.PlaylistTransferOutcome
 import com.nomesame.musicmonster.playback.PlaybackConnection
 import com.nomesame.musicmonster.ui.theme.DefaultAccent
 import com.nomesame.musicmonster.ui.theme.PaletteEngine
@@ -50,6 +53,7 @@ class MainViewModel(application: Application, savedState: SavedStateHandle = Sav
     val songSelection = SongSelectionController(savedState)
 
     private val app: Application get() = getApplication()
+    val externalAudio = com.nomesame.musicmonster.state.ExternalAudioController(application, viewModelScope)
     private val prefs = application.getSharedPreferences("music_prefs", Context.MODE_PRIVATE)
 
     private val playlistRepository = PlaylistRepository(prefs, application.contentResolver)
@@ -136,6 +140,18 @@ class MainViewModel(application: Application, savedState: SavedStateHandle = Sav
     val playlists = mutableStateListOf<Playlist>()
     private var playlistSequence = 0
 
+    private val _playlistTransferNotices = MutableStateFlow<List<PlaylistTransferNotice>>(emptyList())
+    val playlistTransferNotices = _playlistTransferNotices.asStateFlow()
+    private var nextTransferNoticeId = 0L
+
+    private fun reportPlaylistTransfer(outcome: PlaylistTransferOutcome) {
+        _playlistTransferNotices.value += PlaylistTransferNotice(nextTransferNoticeId++, outcome)
+    }
+
+    fun acknowledgePlaylistTransfer(id: Long) {
+        _playlistTransferNotices.value = _playlistTransferNotices.value.filterNot { it.id == id }
+    }
+
     private var serviceStarted = false
     private var connected = false
 
@@ -183,6 +199,8 @@ class MainViewModel(application: Application, savedState: SavedStateHandle = Sav
     // ask "load a matching theme?". Null = no pending prompt.
     private val _pendingPaletteAccent = MutableStateFlow<Color?>(null)
     val pendingPaletteAccent: StateFlow<Color?> = _pendingPaletteAccent.asStateFlow()
+    private val backgroundPalette = com.nomesame.musicmonster.state.BackgroundPaletteController(
+        viewModelScope, paletteEngine::accentFrom) { _pendingPaletteAccent.value = it }
 
     fun setCustomBgEnabled(enabled: Boolean) {
         backgroundRepository.setEnabled(enabled)
@@ -203,27 +221,25 @@ class MainViewModel(application: Application, savedState: SavedStateHandle = Sav
         backgroundRepository.setUri(uri)
         _customBgUri.value = uri
         setCustomBgEnabled(true)
-        viewModelScope.launch {
-            _pendingPaletteAccent.value = paletteEngine.accentFrom(uri)
-        }
+        backgroundPalette.picked(uri)
     }
 
     /** Drops the user's picked image and falls back to the bundled default. */
     fun resetCustomBackground() {
         backgroundRepository.setUri(null)
         _customBgUri.value = null
-        _pendingPaletteAccent.value = null
+        backgroundPalette.reset()
     }
 
     /** User accepted the matching-theme prompt. */
     fun applyPendingPalette() {
         _pendingPaletteAccent.value?.let { setAccentColor(it) }
-        _pendingPaletteAccent.value = null
+        backgroundPalette.reset()
     }
 
     /** User declined the matching-theme prompt. */
     fun dismissPendingPalette() {
-        _pendingPaletteAccent.value = null
+        backgroundPalette.reset()
     }
 
     /** Wires the equalizer to audio-session changes and starts the controller. */
@@ -273,9 +289,13 @@ class MainViewModel(application: Application, savedState: SavedStateHandle = Sav
     fun exportPlaylists(uri: Uri) {
         // File I/O through a SAF provider can block for seconds (cloud-backed
         // providers especially); keep it off the UI thread.
-        val snapshot = playlists.toList()
+        val snapshot = playlists.map { playlist ->
+            Playlist(playlist.id, playlist.name, mutableStateListOf<String>().apply { addAll(playlist.songIds) })
+        }
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { playlistRepository.export(uri, snapshot) }
+            val exported = withContext(Dispatchers.IO) { playlistRepository.export(uri, snapshot) }
+            reportPlaylistTransfer(if (exported) PlaylistTransferOutcome.EXPORT_SUCCEEDED
+                else PlaylistTransferOutcome.EXPORT_FAILED)
         }
     }
 
@@ -283,11 +303,25 @@ class MainViewModel(application: Application, savedState: SavedStateHandle = Sav
         viewModelScope.launch {
             // Read on IO, merge on main: importInto mutates the SnapshotStateList
             // the UI observes, and snapshot state must be written from one thread.
-            val raw = withContext(Dispatchers.IO) { playlistRepository.readText(uri) } ?: return@launch
-            val newSequence = playlistRepository.importInto(raw, playlists, playlistSequence)
-                ?: return@launch
-            playlistSequence = newSequence
-            savePlaylists()
+            val read = withContext(Dispatchers.IO) { playlistRepository.readForImport(uri) }
+            val outcome = when (read) {
+                PlaylistRepository.ImportRead.Unreadable -> PlaylistTransferOutcome.IMPORT_UNREADABLE
+                PlaylistRepository.ImportRead.TooLarge -> PlaylistTransferOutcome.IMPORT_TOO_LARGE
+                is PlaylistRepository.ImportRead.Text -> {
+                    val result = playlistRepository.importWithResult(read.value, playlists, playlistSequence)
+                    if (result == null) PlaylistTransferOutcome.IMPORT_INVALID
+                    else {
+                        playlistSequence = result.nextSequence
+                        if (result.changed) savePlaylists()
+                        when {
+                            !result.hasRecords -> PlaylistTransferOutcome.IMPORT_EMPTY
+                            !result.changed -> PlaylistTransferOutcome.IMPORT_UNCHANGED
+                            else -> PlaylistTransferOutcome.IMPORT_SUCCEEDED
+                        }
+                    }
+                }
+            }
+            reportPlaylistTransfer(outcome)
         }
     }
 
@@ -320,7 +354,7 @@ class MainViewModel(application: Application, savedState: SavedStateHandle = Sav
     }
 
     fun createPlaylistFromSelection(name: String): Boolean {
-        val ids = songSelection.state.value.orderedIds(songs.value.map { it.id })
+        val ids = songSelection.state.value.newestFirst(songs.value.map { it.id })
         if (name.isBlank() || ids.isEmpty()) return false
         createPlaylistWithSongs(name, ids)
         songSelection.finish()
@@ -331,9 +365,9 @@ class MainViewModel(application: Application, savedState: SavedStateHandle = Sav
         if (playlists.none { it === playlist }) return false
         val selection = songSelection.state.value
         if (!selection.active || (selection.targetPlaylistId != null && selection.targetPlaylistId != playlist.id)) return false
-        val ids = songSelection.state.value.orderedIds(songs.value.map { it.id })
+        val ids = selection.newestFirst(songs.value.map { it.id })
         if (ids.isEmpty()) return false
-        playlist.songIds.addAll(ids)
+        playlist.songIds.addAll(0, ids)
         savePlaylists()
         songSelection.finish()
         return true
@@ -346,7 +380,17 @@ class MainViewModel(application: Application, savedState: SavedStateHandle = Sav
     }
 
     fun addSongToPlaylist(playlist: Playlist, song: Song) {
-        playlist.songIds.add(song.id)
+        playlist.songIds.add(0, song.id)
+        savePlaylists()
+    }
+
+    fun movePlaylistSong(playlist: Playlist, expectedOrder: List<String>, from: Int, to: Int) {
+        if (playlists.none { it === playlist }) return
+        val ids = playlist.songIds
+        if (from == to || from !in ids.indices || to !in ids.indices || ids.toList() != expectedOrder) return
+        Snapshot.withMutableSnapshot {
+            ids.add(to, ids.removeAt(from))
+        }
         savePlaylists()
     }
 
@@ -416,6 +460,7 @@ class MainViewModel(application: Application, savedState: SavedStateHandle = Sav
      * when the app goes away, so do it here.
      */
     override fun onCleared() {
+        backgroundPalette.reset()
         artworkCrop.close()
         playbackConnection.disconnect()
         equalizerController.setupForSession(0)

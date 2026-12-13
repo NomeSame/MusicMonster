@@ -67,6 +67,25 @@ class PlaybackConnectionBoundaryTest {
         assertEquals(listOf(42), ids)
         assertEquals(1, shadowController().callbacks.size)
     }
+    @Test fun playbackErrorsReachTheUiAndClearOnRecoveryOrDisconnect() {
+        SeededMediaController.initialState = PlaybackState.Builder()
+            .setState(PlaybackState.STATE_ERROR, 0, 0f).setErrorMessage("Unreadable audio").build()
+        connect()
+        assertEquals("Unreadable audio", connection.errorMessage.value)
+        // Compat routes playback events through its extra Binder, bypassing the
+        // platform callback when available. Exercise the registered compat endpoint.
+        val callback = PlaybackConnection::class.java.getDeclaredField("callback")
+            .apply { isAccessible = true }.get(connection) as android.support.v4.media.session.MediaControllerCompat.Callback
+        callback.onPlaybackStateChanged(
+            PlaybackStateCompat.Builder().setState(PlaybackStateCompat.STATE_PLAYING, 0, 1f).build())
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(connection.errorMessage.value)
+        callback.onPlaybackStateChanged(PlaybackStateCompat.fromPlaybackState(SeededMediaController.initialState))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Unreadable audio", connection.errorMessage.value)
+        connection.disconnect()
+        assertNull(connection.errorMessage.value)
+    }
     @Test fun duplicateAudioExtrasDoNotReinitializeEffects() {
         val ids = mutableListOf<Int>()
         connection.onAudioSession = ids::add
@@ -90,6 +109,25 @@ class PlaybackConnectionBoundaryTest {
         shadowController().callbacks.single().onExtrasChanged(Bundle().apply { putString("other", "value") })
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(listOf(42), ids)
+    }
+    @Test fun nextTitleSeedsUpdatesAndClearsWithoutUnrelatedExtrasResettingIt() {
+        SeededMediaController.initialExtras = Bundle().apply { putString("next_song_title", "Initial") }
+        connect()
+        assertEquals("Initial", connection.nextUpTitle.value)
+        val callback = shadowController().callbacks.single()
+        callback.onExtrasChanged(Bundle().apply { putString("next_song_title", "Queue next") })
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Queue next", connection.nextUpTitle.value)
+        callback.onExtrasChanged(Bundle().apply { putInt("audio_session_id", 42) })
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Queue next", connection.nextUpTitle.value)
+        callback.onExtrasChanged(Bundle().apply { putString("next_song_title", null) })
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(connection.nextUpTitle.value)
+        callback.onExtrasChanged(Bundle().apply { putString("next_song_title", "Final") })
+        shadowOf(Looper.getMainLooper()).idle()
+        connection.disconnect()
+        assertNull(connection.nextUpTitle.value)
     }
     @Test fun disconnectUnregistersCallbacksAndClearsPlayback() {
         connect()

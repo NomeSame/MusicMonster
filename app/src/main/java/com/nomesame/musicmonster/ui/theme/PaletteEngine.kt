@@ -92,24 +92,13 @@ internal fun decodeSampledBitmap(context: Context, uri: Uri, maxDim: Int): Bitma
  * there is nothing to rotate or the tag can't be read.
  */
 private fun applyExifRotation(context: Context, uri: Uri, bitmap: Bitmap): Bitmap {
-    val degrees = runCatching {
+    val orientation = runCatching {
         context.contentResolver.openInputStream(uri)?.use { stream ->
-            when (
-                ExifInterface(stream).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION,
-                    ExifInterface.ORIENTATION_NORMAL
-                )
-            ) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                else -> 0f
-            }
-        } ?: 0f
-    }.getOrDefault(0f)
-    if (degrees == 0f) return bitmap
+            ExifInterface(stream).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        } ?: ExifInterface.ORIENTATION_NORMAL
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+    val matrix = exifOrientationMatrix(orientation) ?: return bitmap
     return runCatching {
-        val matrix = Matrix().apply { postRotate(degrees) }
         val rotated = Bitmap.createBitmap(
             bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true
         )
@@ -118,6 +107,19 @@ private fun applyExifRotation(context: Context, uri: Uri, bitmap: Bitmap): Bitma
         if (rotated !== bitmap) bitmap.recycle()
         rotated
     }.getOrDefault(bitmap)
+}
+
+internal fun exifOrientationMatrix(orientation: Int): Matrix? {
+    return Matrix().apply { when (orientation) {
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> setScale(-1f, 1f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> setScale(1f, -1f)
+        ExifInterface.ORIENTATION_ROTATE_90 -> setRotate(90f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> setRotate(180f)
+        ExifInterface.ORIENTATION_ROTATE_270 -> setRotate(270f)
+        ExifInterface.ORIENTATION_TRANSPOSE -> { setRotate(90f); postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_TRANSVERSE -> { setRotate(270f); postScale(-1f, 1f) }
+        else -> return null
+    } }
 }
 
 /**

@@ -8,6 +8,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SongSearchIndexTest {
+    @Test fun queryWordsCanMatchDifferentFieldsWithoutDuplicatingTheSong() {
+        val indexed = SongSearchIndex(listOf(
+            SearchDocument("one", "Mutter", "Rammstein.mp3"),
+            SearchDocument("two", "Mutter", "Heilung.mp3")))
+        assertEquals(listOf("one"), indexed.search("rammstein mutter"))
+        assertTrue(indexed.search("rammstein heilung").isEmpty())
+    }
+
+    @Test fun duplicateIdsAppearOnlyOnceAndEqualScoresKeepCatalogOrder() {
+        val indexed = SongSearchIndex(listOf(
+            SearchDocument("b", "Exact"), SearchDocument("a", "Exact"), SearchDocument("b", "Exact")))
+        assertEquals(listOf("b", "a"), indexed.search("exact"))
+    }
+
     private val songs = listOf(
         SearchDocument("mutter", "Rammstein – Mutter", "01 Rammstein - Mutter.mp3"),
         SearchDocument("sonne", "RAMMSTEIN - Sonne"),

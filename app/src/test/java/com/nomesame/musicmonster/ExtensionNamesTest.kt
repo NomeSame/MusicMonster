@@ -5,6 +5,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ExtensionNamesTest {
+    @Test fun collisionSuffixKeepsMaximumLengthNamesInsideTheContract() {
+        val name = "a".repeat(176) + ".mp3"
+        assertTrue(ExtensionNames.valid(name))
+        val renamed = ExtensionNames.available(name, setOf(name))
+        assertTrue(renamed, ExtensionNames.valid(renamed))
+        assertTrue(renamed.endsWith(" (1).mp3"))
+    }
+    @Test fun multiDigitCollisionSuffixDoesNotSplitUnicodeSurrogates() {
+        val name = "🎵".repeat(88) + ".mp3"
+        val occupied = (1..9).map { "🎵".repeat(86) + " ($it).mp3" }.toSet() + name
+        val renamed = ExtensionNames.available(name, occupied)
+        assertTrue(ExtensionNames.valid(renamed))
+        assertTrue(renamed.endsWith(" (10).mp3"))
+        assertEquals(renamed, String(renamed.toByteArray(Charsets.UTF_8), Charsets.UTF_8))
+    }
     @Test fun acceptsAudioUnicodeAndPreservesMetadata() {
         listOf("Music.mp3", "音楽.wav", "Überall.FLAC", "x.opus").forEach { assertTrue(it, ExtensionNames.valid(it)) }
     }

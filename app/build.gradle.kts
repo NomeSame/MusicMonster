@@ -25,10 +25,10 @@ android {
         applicationId = "com.nomesame.musicmonster"
         minSdk = 24
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4.0"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "com.nomesame.musicmonster.IsolatedTestRunner"
         // Set false to hide language options; the settings entry and language implementation stay.
         buildConfigField("boolean", "SHOW_LANGUAGE_SETTINGS", "true")
     }
@@ -85,6 +85,10 @@ android {
         unitTests.isReturnDefaultValues = true
         // Service notification regression tests need the real bundled strings/layouts.
         unitTests.isIncludeAndroidResources = true
+    }
+    sourceSets {
+        getByName("test").java.srcDir("src/testSupport/java")
+        getByName("androidTest").java.srcDir("src/testSupport/java")
     }
 }
 

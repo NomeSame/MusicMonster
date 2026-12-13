@@ -106,7 +106,8 @@ class MediaCardPlaybackContinuityTest {
             assertTrue("Playback stopped advancing during card recreation", main { player.currentPosition } > startPosition)
             assertEquals(duration, controller.metadata!!.getLong(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_DURATION))
             assertEquals("card-continuity-fixture", main { player.currentMediaItem!!.mediaId })
-            assertTrue("Foreground protection was not restored", card()!!.flags and Notification.FLAG_FOREGROUND_SERVICE != 0)
+            // NotificationManager publication is asynchronous on API30.
+            await { card()?.let { it.flags and Notification.FLAG_FOREGROUND_SERVICE != 0 } == true }
         } finally {
             main {
                 player.pause()

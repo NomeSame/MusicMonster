@@ -12,11 +12,17 @@ data class SongSelection(val active: Boolean = false, val ids: Set<String> = emp
     fun allSelected(available: Collection<String>): Boolean =
         available.isNotEmpty() && available.all { it in ids }
 
-    fun toggleAll(available: Collection<String>): SongSelection =
-        if (!active) this else copy(ids = if (allSelected(available)) emptySet() else available.toSet())
+    fun toggleAll(available: Collection<String>): SongSelection {
+        if (!active) return this
+        val visible = available.toSet()
+        return copy(ids = if (allSelected(visible)) emptySet() else ids.intersect(visible) + visible)
+    }
 
     fun retain(available: Collection<String>) = copy(ids = ids.intersect(available.toSet()))
 
-    /** Use library order, never checkbox click order; ignore missing and duplicate IDs. */
-    fun orderedIds(available: Collection<String>): List<String> = available.filter { it in ids }.distinct()
+    /** Latest selection first. The selection set preserves insertion order across edits and restore. */
+    fun newestFirst(available: Collection<String>): List<String> {
+        val existingIds = available.toHashSet()
+        return ids.filter { it in existingIds }.asReversed()
+    }
 }

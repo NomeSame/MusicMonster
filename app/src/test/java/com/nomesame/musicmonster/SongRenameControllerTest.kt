@@ -14,6 +14,15 @@ import org.robolectric.annotation.Config
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class) @Config(sdk = [30])
 class SongRenameControllerTest {
+ @Test fun deeplyNestedStoredPlaylistsCannotCrashRenamePreparationOrRemapping() {
+  val prefs=prefs(); val refs=SongReferenceRepository(prefs)
+  val raw="[".repeat(10000)+"]".repeat(10000)
+  prefs.edit().putString("playlists_json",raw).commit()
+  assertFalse(refs.prepare(song,"new.mp3"))
+  assertFalse(refs.remap("old","new"))
+  assertEquals(raw,prefs.getString("playlists_json",null))
+  assertFalse(prefs.contains("pending_file_rename"))
+ }
  private val song = Song("old", "old", Uri.parse("content://fixture/old"), 1000, "old.mp3")
  private fun prefs() = ApplicationProvider.getApplicationContext<Context>()
   .getSharedPreferences("rename-controller", 0).also { it.edit().clear().commit() }

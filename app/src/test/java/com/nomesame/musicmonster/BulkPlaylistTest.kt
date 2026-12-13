@@ -24,27 +24,45 @@ class BulkPlaylistTest {
         vm = MainViewModel(app)
         vm.applyLibrarySongs(listOf("a", "b", "c").map { Song(it, it, Uri.EMPTY, 1000L) })
     }
-    @Test fun createSelectedSongsOnceInLibraryOrderAndPersist() {
-        vm.songSelection.start("c")
+    @Test fun createSelectedSongsInReverseSelectionOrderAndPersist() {
+        vm.songSelection.start("b")
+        vm.songSelection.toggle("c")
         vm.songSelection.toggle("a")
         assertTrue(vm.createPlaylistFromSelection("  My mix 😀  "))
         assertEquals("My mix 😀", vm.playlists.single().name)
-        assertEquals(listOf("a", "c"), vm.playlists.single().songIds.toList())
+        assertEquals(listOf("a", "c", "b"), vm.playlists.single().songIds.toList())
         assertFalse(vm.songSelection.state.value.active)
         val restored = MainViewModel(app)
         restored.loadPlaylists()
-        assertEquals(listOf("a", "c"), restored.playlists.single().songIds.toList())
+        assertEquals(listOf("a", "c", "b"), restored.playlists.single().songIds.toList())
     }
-    @Test fun addPreservesExistingOrderAndAppendsSelectedOccurrences() {
+    @Test fun addPreservesExistingOrderAndPrependsSelectedOccurrences() {
         val playlist = vm.createPlaylist("Mix", vm.songs.value[1])
         vm.songSelection.start("c")
         vm.songSelection.toggleAll(listOf("a", "b", "c"))
         assertTrue(vm.addSelectionToPlaylist(playlist))
         // Re-selecting an existing song now intentionally adds another occurrence.
-        assertEquals(listOf("b", "a", "b", "c"), playlist.songIds.toList())
+        assertEquals(listOf("b", "a", "c", "b"), playlist.songIds.toList())
         val restored = MainViewModel(app)
         restored.loadPlaylists()
         assertEquals(playlist.songIds.toList(), restored.playlists.single().songIds.toList())
+    }
+    @Test fun movedOccurrencePersistsAndLaterAdditionsKeepItsRelativeOrder() {
+        val playlist = vm.createPlaylist("Mix", null)
+        playlist.songIds.addAll(listOf("a", "missing", "b", "a", "c"))
+        val original = playlist.songIds.toList()
+        vm.movePlaylistSong(playlist, original, 3, 0)
+        assertEquals(listOf("a", "a", "missing", "b", "c"), playlist.songIds.toList())
+        vm.movePlaylistSong(playlist, original, 0, 4)
+        vm.movePlaylistSong(playlist, playlist.songIds.toList(), -1, 0)
+        assertEquals(listOf("a", "a", "missing", "b", "c"), playlist.songIds.toList())
+        vm.songSelection.start("b")
+        vm.songSelection.toggle("c")
+        assertTrue(vm.addSelectionToPlaylist(playlist))
+        val restored = MainViewModel(app)
+        restored.loadPlaylists()
+        assertEquals(listOf("c", "b", "a", "a", "missing", "b", "c"),
+            restored.playlists.single().songIds.toList())
     }
     @Test fun reAddingExistingSongsAddsAnotherOccurrence() {
         val playlist = vm.createPlaylist("Mix", vm.songs.value.first())
@@ -82,6 +100,7 @@ class BulkPlaylistTest {
         val restoredHandle = SavedStateHandle.createHandle(saved, null)
         val restored = SongSelectionController(restoredHandle)
         assertEquals(first.state.value, restored.state.value)
+        assertEquals(first.state.value.ids.toList(), restored.state.value.ids.toList())
         restored.finish()
         val exited = SavedStateHandle.createHandle(restoredHandle.savedStateProvider().saveState(), null)
         assertEquals(SongSelection(), SongSelectionController(exited).state.value)

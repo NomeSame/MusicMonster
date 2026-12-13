@@ -93,7 +93,7 @@ class SongSelectionUiTest {
         compose.onNodeWithTag("playlist_name").performTextInput("My mix")
         compose.onNodeWithTag("playlist_confirm").performClick()
         compose.runOnIdle {
-            assertEquals(listOf("a", "c"), vm.playlists.single().songIds.toList())
+            assertEquals(listOf("c", "a"), vm.playlists.single().songIds.toList())
             assertEquals("My mix", vm.playlists.single().name)
         }
         compose.onNodeWithTag("folder_picker").assertExists()
@@ -104,7 +104,7 @@ class SongSelectionUiTest {
         compose.onNodeWithTag("selection_all").performClick()
         compose.onNodeWithTag("selection_add").assertIsEnabled().performClick()
         compose.onNodeWithText("Destination").performClick()
-        compose.runOnIdle { assertEquals(listOf("a", "a", "b", "c"), vm.playlists.single().songIds.toList()) }
+        compose.runOnIdle { assertEquals(listOf("c", "b", "a", "a"), vm.playlists.single().songIds.toList()) }
         compose.onNodeWithTag("folder_picker").assertExists()
     }
     @Test fun dismissingNameDialogDoesNotCreateOrLoseSelection() {
@@ -162,7 +162,36 @@ class SongSelectionUiTest {
         compose.onNodeWithTag("panel_pager").performTouchInput { swipeRight() }
         compose.onNodeWithTag("playlist_row_playlist_0").performClick()
         val remove = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.remove_song)
-        compose.onNode(hasContentDescription(remove) and hasAnyAncestor(hasTestTag("playlist_song_2"))).performClick()
+        compose.onNode(hasScrollToIndexAction() and !hasTestTag("panel_pager") and hasAnyDescendant(hasTestTag("playlist_add_songs")))
+            .performScrollToNode(hasTestTag("playlist_song_2"))
+        compose.onNode(hasContentDescription(remove) and hasAnyAncestor(hasTestTag("playlist_song_2")))
+            .performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) {
+                assertTrue(it())
+            }
         compose.runOnIdle { assertEquals(listOf("a", "b"), vm.playlists.single().songIds.toList()) }
+    }
+
+    @Test fun draggingTheLeftHandleMovesTheSelectedOccurrenceAndPersistsIt() {
+        compose.runOnIdle {
+            val playlist = vm.createPlaylist("Target", null)
+            playlist.songIds.addAll(listOf("a", "b", "a", "c"))
+            vm.savePlaylists()
+        }
+        compose.onNodeWithTag("player_expand").performClick()
+        compose.onNodeWithTag("panel_pager").performTouchInput { swipeRight() }
+        compose.onNodeWithTag("playlist_row_playlist_0").performClick()
+        val secondHandle = compose.onNodeWithTag("playlist_drag_1", useUnmergedTree = true)
+        val thirdHandle = compose.onNodeWithTag("playlist_drag_2", useUnmergedTree = true)
+        thirdHandle.performScrollTo()
+        val distance = secondHandle.fetchSemanticsNode().boundsInRoot.center.y -
+            thirdHandle.fetchSemanticsNode().boundsInRoot.center.y
+        thirdHandle.performTouchInput { swipe(center, center.copy(y = center.y + distance)) }
+        compose.runOnIdle {
+            val expected = listOf("a", "a", "b", "c")
+            assertEquals(expected, vm.playlists.single().songIds.toList())
+            assertFalse(vm.playbackConnection.isPlaying.value)
+            vm.loadPlaylists()
+            assertEquals(expected, vm.playlists.single().songIds.toList())
+        }
     }
 }

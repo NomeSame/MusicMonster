@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        viewModel.externalAudio.open(intent)
         viewModel.extensions.cancel()
         playerEntry.intValue++ // Explicitly opening the app returns to the library/player.
     }
@@ -163,6 +164,22 @@ class MainActivity : ComponentActivity() {
         // theme (dark, matching the app) instead of a white flash.
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) viewModel.externalAudio.open(intent)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    viewModel.playbackConnection.errorMessage.collect { message ->
+                        if (message != null) android.widget.Toast.makeText(
+                            this@MainActivity, message, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+                viewModel.externalAudio.errors.collect {
+                    val context = com.nomesame.musicmonster.localization.appLanguageContext(
+                        this@MainActivity, viewModel.appLanguage.value)
+                    android.widget.Toast.makeText(context, R.string.open_audio_failed, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         if (savedInstanceState == null) viewModel.extensions.cancel() // Discard an abandoned output from a previous task.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -199,9 +216,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        requestAudioPermissionIfNeeded()
+        if (intent.action != Intent.ACTION_VIEW) requestAudioPermissionIfNeeded()
         loadLibraryIfPossible()
-        requestNotificationPermissionIfNeeded()
+        if (intent.action != Intent.ACTION_VIEW) requestNotificationPermissionIfNeeded()
         viewModel.loadPlaylists()
 
         setContent {

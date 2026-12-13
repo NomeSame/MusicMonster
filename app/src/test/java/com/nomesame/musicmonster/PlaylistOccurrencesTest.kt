@@ -9,6 +9,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.nomesame.musicmonster.data.PlaylistRepository
 import com.nomesame.musicmonster.model.Playlist
 import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.test.resetMain
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -20,6 +22,34 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [24, 34])
 class PlaylistOccurrencesTest {
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun exportCapturesSongIdsBeforeBackgroundWorkStarts() = kotlinx.coroutines.test.runTest {
+        kotlinx.coroutines.Dispatchers.setMain(kotlinx.coroutines.test.StandardTestDispatcher(testScheduler))
+        val store = androidx.lifecycle.ViewModelStore()
+        try {
+            val model = MainViewModel(app)
+            store.put("owned-export", model)
+            val playlist = model.createPlaylist("Export", Song("before", "Before", Uri.EMPTY, 0))
+            val closed = java.util.concurrent.CountDownLatch(1)
+            val output = object : ByteArrayOutputStream() {
+                override fun close() { super.close(); closed.countDown() }
+            }
+            val uri = Uri.parse("content://owned/export-snapshot.json")
+            shadowOf(app.contentResolver).registerOutputStream(uri, output)
+            model.exportPlaylists(uri)
+            playlist.songIds.clear()
+            playlist.songIds.add("after")
+            testScheduler.runCurrent()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                assertTrue(closed.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            }
+            val exported = org.json.JSONArray(output.toString("UTF-8")).getJSONObject(0).getJSONArray("songs")
+            assertEquals(listOf("before"), (0 until exported.length()).map(exported::getString))
+        } finally {
+            store.clear()
+            kotlinx.coroutines.Dispatchers.resetMain()
+        }
+    }
     private lateinit var app: Application
     private lateinit var vm: MainViewModel
     private lateinit var repo: PlaylistRepository

@@ -104,7 +104,7 @@ class ExtensionController(
     fun dismissError() { _failed.value = false }
 
     fun start(action: ExtensionAction, tree: Uri?, language: String, accentColor: Int? = null) {
-        if (_busy.value) return
+        if (_busy.value || finishing) return
         if (!registry.contains(action.component)) { _failed.value = true; refresh(); return }
         _failed.value = false
         if (tree == null) {
@@ -117,6 +117,7 @@ class ExtensionController(
         _busy.value = true
         val request = UUID.randomUUID().toString()
         scope.launch {
+          outputLock.withLock {
             var created: Uri? = null
             try {
                 val uri = withContext(Dispatchers.IO) { documents.create(tree).also { created = it } }
@@ -139,6 +140,7 @@ class ExtensionController(
                 _busy.value = (journal.read() != null)
                 _failed.value = !cancelRequested
             }
+          }
         }
     }
 

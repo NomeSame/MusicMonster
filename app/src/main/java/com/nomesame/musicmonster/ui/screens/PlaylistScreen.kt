@@ -42,7 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.nomesame.musicmonster.Song
 import com.nomesame.musicmonster.model.Playlist
 import com.nomesame.musicmonster.ui.components.PlaylistRow
-import com.nomesame.musicmonster.ui.components.PlaylistSongRow
+import com.nomesame.musicmonster.ui.components.PlaylistSongList
 
 @Composable
 fun PlaylistScreen(
@@ -53,6 +53,7 @@ fun PlaylistScreen(
     accent: Color,
     onPlayPlaylist: (Playlist, String, Int) -> Unit,
     onSavePlaylists: () -> Unit,
+    onMoveSong: (Playlist, List<String>, Int, Int) -> Unit,
     onCreatePlaylist: (String, Song?) -> Playlist,
     onAddSongs: (Playlist) -> Unit,
     onExport: () -> Unit,
@@ -63,12 +64,20 @@ fun PlaylistScreen(
     var createPlaylistName by rememberSaveable { mutableStateOf("") }
     val activePlaylist = playlists.firstOrNull { it.id == activePlaylistId }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 12.dp)
-    ) {
-        if (activePlaylist != null) {
-            item {
+    if (activePlaylist != null) {
+        PlaylistSongList(
+            playlist = activePlaylist,
+            songs = songs,
+            textWarm = textWarm,
+            textMuted = textMuted,
+            accent = accent,
+            onPlay = { id, index -> onPlayPlaylist(activePlaylist, id, index) },
+            onMove = { order, from, to -> onMoveSong(activePlaylist, order, from, to) },
+            onRemove = { index ->
+                activePlaylist.songIds.removeAt(index)
+                onSavePlaylists()
+            },
+            header = {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -93,40 +102,13 @@ fun PlaylistScreen(
                 ) {
                     ControlLabel(stringResource(R.string.add_songs))
                 }
-            }
-
-            val songsById = songs.associateBy { it.id }
-            val playlistSongs = activePlaylist.songIds.mapIndexedNotNull { index, id ->
-                songsById[id]?.let { index to it }
-            }
-
-            if (playlistSongs.isEmpty()) {
-                item {
-                    Text(
-                        text = stringResource(R.string.playlist_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = textMuted
-                    )
-                }
-            } else {
-                itemsIndexed(playlistSongs, key = { _, entry -> entry.first }) { _, entry ->
-                    val (playlistIndex, song) = entry
-                    PlaylistSongRow(
-                        modifier = Modifier.testTag("playlist_song_" + playlistIndex),
-                        title = song.title,
-                        textWarm = textWarm,
-                        textMuted = textMuted,
-                        onPlay = { onPlayPlaylist(activePlaylist, song.id, playlistIndex) },
-                        onRemove = {
-                            activePlaylist.songIds.removeAt(playlistIndex)
-                            onSavePlaylists()
-                        }
-                    )
-                }
-            }
-
-            item { Spacer(modifier = Modifier.height(12.dp)) }
-        } else {
+            },
+        )
+    } else {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 12.dp)
+        ) {
             item {
                 Text(
                     text = stringResource(R.string.playlists),

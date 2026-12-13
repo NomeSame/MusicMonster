@@ -31,6 +31,37 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 @LargeTest
 class BitmapDecodeInstrumentedTest {
+    @Test fun mirroredExifImagesPlaceTheCorrectCornerAtTheTopLeft() {
+        val source = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(source)
+        val paint = android.graphics.Paint()
+        listOf(Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW).forEachIndexed { index, color ->
+            paint.color = color
+            val left = (index % 2) * 40f
+            val top = (index / 2) * 20f
+            canvas.drawRect(left, top, left + 40, top + 20, paint)
+        }
+        val bytes = java.io.ByteArrayOutputStream().also { source.compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray()
+        source.recycle()
+        for ((orientation, expected) in listOf(2 to Color.GREEN, 4 to Color.BLUE, 5 to Color.RED, 7 to Color.YELLOW)) {
+            val file = File.createTempFile("owned-exif-mirror-", ".jpg", context.cacheDir)
+            try {
+                file.writeBytes(bytes)
+                android.media.ExifInterface(file.absolutePath).apply {
+                    setAttribute(android.media.ExifInterface.TAG_ORIENTATION, orientation.toString())
+                    saveAttributes()
+                }
+                val image = requireNotNull(decodeSampledBitmap(context, Uri.fromFile(file), 512))
+                try {
+                    assertEquals(if (orientation in listOf(5, 7)) 40 else 80, image.width)
+                    val actual = image.getPixel(5, 5)
+                    assertTrue("EXIF $orientation red", kotlin.math.abs(Color.red(expected) - Color.red(actual)) < 40)
+                    assertTrue("EXIF $orientation green", kotlin.math.abs(Color.green(expected) - Color.green(actual)) < 40)
+                    assertTrue("EXIF $orientation blue", kotlin.math.abs(Color.blue(expected) - Color.blue(actual)) < 40)
+                } finally { image.recycle() }
+            } finally { assertTrue(file.delete()) }
+        }
+    }
 
     private val context: Context
         get() = InstrumentationRegistry.getInstrumentation().targetContext

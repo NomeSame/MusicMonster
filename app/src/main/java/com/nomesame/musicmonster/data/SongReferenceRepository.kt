@@ -12,7 +12,7 @@ class SongReferenceRepository(private val prefs: SharedPreferences) {
     /** Record intent before touching a provider, so process death cannot silently lose URI changes. */
     fun prepare(song: Song, target: String): Boolean {
         val raw = prefs.stringOr("playlists_json", null)
-        if (raw != null && runCatching { JSONArray(raw) }.isFailure) return false
+        if (raw != null && PlaylistCodec.parse(raw) == null) return false
         val previous = pending()
         if (prefs.contains(PENDING) && previous == null) return false
         if (previous != null) return previous.optString("old") == song.id && previous.optString("target") == target
@@ -44,6 +44,7 @@ class SongReferenceRepository(private val prefs: SharedPreferences) {
         val editor = prefs.edit()
         val raw = prefs.stringOr("playlists_json", null)
         if (raw != null) {
+            if (PlaylistCodec.parse(raw) == null) return@exclusive false
             val array = try { JSONArray(raw) } catch (_: Exception) { return@exclusive false }
             for (index in 0 until array.length()) {
                 val songs = array.optJSONObject(index)?.optJSONArray("songs") ?: continue

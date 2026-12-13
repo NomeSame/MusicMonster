@@ -17,7 +17,10 @@ import org.robolectric.shadows.ShadowContentResolver
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [24, 34], shadows = [UriGrantContractShadow::class])
 class UriPermissionBoundaryTest {
-    @Before fun setup() { UriGrantContractShadow.modes.clear() }
+    @Before fun setup() {
+        UriGrantContractShadow.modes.clear()
+        UriGrantContractShadow.deniedModes = emptySet()
+    }
     private fun invokeReadGrant(tree: Boolean) {
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
         val method = MainActivity::class.java.declaredMethods.single { it.name == if (tree) "takeFolderPermission" else "takeReadPermission" }
@@ -36,6 +39,23 @@ class UriPermissionBoundaryTest {
         invokeReadGrant(false)
         assertEquals(listOf(Intent.FLAG_GRANT_READ_URI_PERMISSION), UriGrantContractShadow.modes)
     }
+    @Test fun readOnlyFolderFallsBackToPersistingReadAccess() {
+        val readWrite = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        UriGrantContractShadow.deniedModes = setOf(readWrite)
+        invokeReadGrant(true)
+        assertEquals(listOf(readWrite, Intent.FLAG_GRANT_READ_URI_PERMISSION), UriGrantContractShadow.modes)
+    }
+    @Test fun providerRefusingAllPersistenceDoesNotCrashFolderSelection() {
+        val readWrite = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        UriGrantContractShadow.deniedModes = setOf(readWrite, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        invokeReadGrant(true)
+        assertEquals(listOf(readWrite, Intent.FLAG_GRANT_READ_URI_PERMISSION), UriGrantContractShadow.modes)
+    }
+    @Test fun providerRefusingBackgroundPersistenceDoesNotCrashTheActivity() {
+        UriGrantContractShadow.deniedModes = setOf(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        invokeReadGrant(false)
+        assertEquals(listOf(Intent.FLAG_GRANT_READ_URI_PERMISSION), UriGrantContractShadow.modes)
+    }
 }
 
 @Implements(ContentResolver::class)
@@ -46,6 +66,10 @@ class UriGrantContractShadow : ShadowContentResolver() {
         // belongs to the offered Intent grant, not this read/write mode mask.
         require(mode and (Intent.FLAG_GRANT_READ_URI_PERMISSION or
             Intent.FLAG_GRANT_WRITE_URI_PERMISSION).inv() == 0)
+        if (mode in deniedModes) throw SecurityException("Fixture provider refuses persistence")
     }
-    companion object { val modes = mutableListOf<Int>() }
+    companion object {
+        val modes = mutableListOf<Int>()
+        var deniedModes: Set<Int> = emptySet()
+    }
 }

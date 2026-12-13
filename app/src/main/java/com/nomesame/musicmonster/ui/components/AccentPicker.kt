@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -85,12 +86,13 @@ fun AccentPickerDialog(
     val colors = LocalAppColors.current
     val initial = remember { colorToHsv(current) }
     var hue by remember { mutableFloatStateOf(initial[0]) }
-    var sat by remember { mutableFloatStateOf(initial[1].coerceAtLeast(0.15f)) }
-    var value by remember { mutableFloatStateOf(initial[2].coerceAtLeast(0.4f)) }
+    var sat by remember { mutableFloatStateOf(initial[1]) }
+    var value by remember { mutableFloatStateOf(initial[2]) }
+    var edited by remember { mutableStateOf(false) }
 
     val selected = Color.hsv(hue, sat.coerceIn(0f, 1f), value.coerceIn(0f, 1f))
 
-    LaunchedEffect(selected) { onAccentChange(selected) }
+    LaunchedEffect(selected, edited) { if (edited) onAccentChange(selected) }
 
     val rainbow = remember {
         Brush.horizontalGradient(
@@ -135,6 +137,7 @@ fun AccentPickerDialog(
                                 .clickable {
                                     val hsv = colorToHsv(preset)
                                     hue = hsv[0]; sat = hsv[1]; value = hsv[2]
+                                    edited = true
                                 }
                         )
                     }
@@ -154,7 +157,7 @@ fun AccentPickerDialog(
                     )
                     Slider(
                         value = hue,
-                        onValueChange = { hue = it },
+                        onValueChange = { hue = it; edited = true },
                         valueRange = 0f..360f,
                         colors = SliderDefaults.colors(
                             thumbColor = selected,
@@ -167,7 +170,7 @@ fun AccentPickerDialog(
                 Text(text = stringResource(R.string.saturation), color = colors.textMuted)
                 Slider(
                     value = sat,
-                    onValueChange = { sat = it },
+                    onValueChange = { sat = it; edited = true },
                     valueRange = 0f..1f,
                     colors = SliderDefaults.colors(
                         thumbColor = selected,
@@ -179,7 +182,7 @@ fun AccentPickerDialog(
                 Text(text = stringResource(R.string.brightness), color = colors.textMuted)
                 Slider(
                     value = value,
-                    onValueChange = { value = it },
+                    onValueChange = { value = it; edited = true },
                     valueRange = 0f..1f,
                     colors = SliderDefaults.colors(
                         thumbColor = selected,

@@ -7,6 +7,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import com.nomesame.musicmonster.R
 import com.nomesame.musicmonster.ui.components.ControlLabel
+import com.nomesame.musicmonster.ui.components.PlaylistTransferSnackbarHost
 import com.nomesame.musicmonster.ui.components.RenameSongDialog
 import com.nomesame.musicmonster.ui.components.SongSelectionBar
 import com.nomesame.musicmonster.ui.components.SelectPlaylistDialog
@@ -98,12 +99,14 @@ fun PlayerScreen(
     val playbackConnection = viewModel.playbackConnection
     val equalizerController = viewModel.equalizerController
     val playlists = viewModel.playlists
+    val playlistTransferNotices by viewModel.playlistTransferNotices.collectAsState()
     val songs = viewModel.songs.collectAsState().value
     val library by viewModel.library.view.collectAsState()
     val libraryScanning by viewModel.libraryScanning.collectAsState()
     val visibleSongs = library.songs
     val currentTitle = playbackConnection.nowPlayingTitle.collectAsState().value ?: stringResource(R.string.no_song_selected)
     val currentId = playbackConnection.nowPlayingId.collectAsState().value
+    val nextUpTitle by playbackConnection.nextUpTitle.collectAsState()
     val playing = playbackConnection.isPlaying.collectAsState().value
     val shuffled = playbackConnection.isShuffled.collectAsState().value
     val currentVideo = songs.firstOrNull { it.id == currentId }?.let {
@@ -211,6 +214,9 @@ fun PlayerScreen(
       }
       Scaffold(
         modifier = Modifier.fillMaxSize(),
+        snackbarHost = {
+            PlaylistTransferSnackbarHost(playlistTransferNotices.firstOrNull(), viewModel::acknowledgePlaylistTransfer)
+        },
         containerColor = Color.Transparent
     ) { innerPadding ->
         Column(
@@ -327,6 +333,7 @@ fun PlayerScreen(
                                     viewModel.playPlaylist(playlist, startId, startIndex)
                                 },
                                 onSavePlaylists = { viewModel.savePlaylists() },
+                                onMoveSong = viewModel::movePlaylistSong,
                                 onCreatePlaylist = { name, initial ->
                                     viewModel.createPlaylist(name, initial)
                                 },
@@ -346,15 +353,16 @@ fun PlayerScreen(
                                         equalizer = equalizerController.equalizer,
                                         bassBoost = equalizerController.bassBoost,
                                         eqEnabled = equalizerController.eqEnabled.value,
-                                        onEqEnabledChanged = { equalizerController.eqEnabled.value = it },
+                                        onEqEnabledChanged = { equalizerController.setEqualizerEnabled(it) },
                                         eqBandLevels = equalizerController.eqBandLevels,
                                         eqBandHz = equalizerController.eqBandHz,
                                         bassBoostEnabled = equalizerController.bassBoostEnabled.value,
-                                        onBassBoostEnabled = { equalizerController.bassBoostEnabled.value = it },
+                                        onBassBoostEnabled = { equalizerController.setBassBoostEnabled(it) },
                                         bassBoostStrength = equalizerController.bassBoostStrength.value,
-                                        onBassBoostStrength = { equalizerController.bassBoostStrength.value = it },
+                                        onBassBoostStrength = { equalizerController.setBassBoostStrength(it) },
                                         presetLabel = equalizerController.eqPresetLabel.value,
-                                        onPresetSelected = { equalizerController.selectPreset(it) }
+                                        onPresetSelected = { equalizerController.selectPreset(it) },
+                                        onBandLevelChanged = { index, level -> equalizerController.setBandLevel(index, level) }
                                     )
                                 }
                                 else -> Box(modifier = Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 80.dp, bottom = 16.dp)) {
@@ -496,10 +504,7 @@ fun PlayerScreen(
                             )
                         }
 
-                        val nextSong = remember(songs, currentId) {
-                            viewModel.nextUpSong(songs, currentId)
-                        }
-                        if (nextSong != null) {
+                        if (nextUpTitle != null) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -511,7 +516,7 @@ fun PlayerScreen(
                                     modifier = Modifier.padding(end = 6.dp)
                                 )
                                 Text(
-                                    text = nextSong.title,
+                                    text = nextUpTitle.orEmpty(),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = textWarm,
                                     maxLines = 1,

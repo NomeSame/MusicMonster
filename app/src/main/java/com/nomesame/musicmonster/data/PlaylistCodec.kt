@@ -4,9 +4,12 @@ import org.json.JSONArray
 
 /** Decodes untrusted playlist records and allocates collision-free local IDs. */
 internal object PlaylistCodec {
+    const val MAX_IMPORT_CHARS = 4 * 1024 * 1024
+    private const val MAX_JSON_DEPTH = 64
     data class Record(val id: String, val name: String, val songs: List<String>)
 
     fun parse(raw: String): List<Record>? {
+        if (!hasSafeNesting(raw)) return null
         val array = try { JSONArray(raw) } catch (_: Exception) { return null }
         return buildList {
             for (i in 0 until array.length()) {
@@ -28,6 +31,34 @@ internal object PlaylistCodec {
                 add(Record(id, name, ids))
             }
         }
+    }
+
+    /** Bound the recursive platform parser before calling it; respect its lenient strings/comments. */
+    private fun hasSafeNesting(raw: String): Boolean {
+        var depth = 0
+        var quote: Char? = null
+        var index = 0
+        while (index < raw.length) {
+            val char = raw[index++]
+            if (quote != null) {
+                if (char == '\\') index++ else if (char == quote) quote = null
+                continue
+            }
+            when {
+                char == '"' || char == '\'' -> quote = char
+                char == '#' || (char == '/' && raw.getOrNull(index) == '/') -> {
+                    while (index < raw.length && raw[index] != '\n' && raw[index] != '\r') index++
+                }
+                char == '/' && raw.getOrNull(index) == '*' -> {
+                    val end = raw.indexOf("*/", index + 1)
+                    if (end < 0) return false
+                    index = end + 2
+                }
+                char == '[' || char == '{' -> if (++depth > MAX_JSON_DEPTH) return false
+                char == ']' || char == '}' -> if (--depth < 0) return false
+            }
+        }
+        return true // Syntax validation remains the platform parser's responsibility.
     }
 
     /**

@@ -65,10 +65,11 @@ class EqualizerPresetUiTest {
                 MyApplicationTheme(accent = Color.Yellow) {
                     EqualizerPanel(controller.audioSessionId.value, Color.White, Color.Gray, Color.Yellow,
                         controller.equalizer, controller.bassBoost, controller.eqEnabled.value,
-                        { controller.eqEnabled.value = it }, controller.eqBandLevels, controller.eqBandHz,
-                        controller.bassBoostEnabled.value, { controller.bassBoostEnabled.value = it },
-                        controller.bassBoostStrength.value, { controller.bassBoostStrength.value = it },
-                        controller.eqPresetLabel.value, { controller.selectPreset(it) })
+                        { controller.setEqualizerEnabled(it) }, controller.eqBandLevels, controller.eqBandHz,
+                        controller.bassBoostEnabled.value, { controller.setBassBoostEnabled(it) },
+                        controller.bassBoostStrength.value, { controller.setBassBoostStrength(it) },
+                        controller.eqPresetLabel.value, { controller.selectPreset(it) },
+                        { index, level -> controller.setBandLevel(index, level) })
                 }
             }
         }

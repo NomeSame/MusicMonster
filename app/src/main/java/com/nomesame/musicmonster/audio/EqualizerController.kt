@@ -1,6 +1,7 @@
 package com.nomesame.musicmonster.audio
 
 import android.media.audiofx.BassBoost
+import android.media.audiofx.AudioEffect
 import android.media.audiofx.Equalizer
 import java.util.Locale
 import androidx.compose.runtime.mutableStateListOf
@@ -33,6 +34,35 @@ class EqualizerController(
         private set
     private var boundSessionId = 0
     private var lastPresetReadback: List<Int>? = null
+
+    fun setEqualizerEnabled(enabled: Boolean): Boolean = try {
+        if ((equalizer?.setEnabled(enabled) ?: AudioEffect.SUCCESS) != AudioEffect.SUCCESS) false
+        else { eqEnabled.value = enabled; true }
+    } catch (_: RuntimeException) { false }
+
+    fun setBassBoostEnabled(enabled: Boolean): Boolean = try {
+        if ((bassBoost?.setEnabled(enabled) ?: AudioEffect.SUCCESS) != AudioEffect.SUCCESS) false
+        else { bassBoostEnabled.value = enabled; true }
+    } catch (_: RuntimeException) { false }
+
+    fun setBassBoostStrength(strength: Int): Boolean = try {
+        val accepted = strength.coerceIn(0, 1000)
+        bassBoost?.setStrength(accepted.toShort())
+        bassBoostStrength.value = accepted
+        true
+    } catch (_: RuntimeException) { false }
+
+    fun setBandLevel(index: Int, level: Int): Boolean {
+        val eq = equalizer ?: return false
+        if (index !in eqBandLevels.indices) return false
+        return try {
+            val range = eq.bandLevelRange
+            require(range.size >= 2 && range[0] <= range[1])
+            eq.setBandLevel(index.toShort(), level.coerceIn(range[0].toInt(), range[1].toInt()).toShort())
+            eqBandLevels[index] = eq.getBandLevel(index.toShort()).toInt()
+            true
+        } catch (_: RuntimeException) { false }
+    }
 
     /** Reads device bounds only; calculating a curve must never select a native preset. */
     fun buildPresetLevels(label: String, equalizer: Equalizer): List<Int> =
@@ -119,7 +149,7 @@ class EqualizerController(
         var pendingEq: Equalizer? = null
         try {
             val eq = createEqualizer(target).also { pendingEq = it }
-            eq.enabled = false
+            check(eq.setEnabled(false) == AudioEffect.SUCCESS)
             val bandCount = eq.numberOfBands.toInt()
             val range = eq.bandLevelRange
             require(bandCount > 0 && range.size >= 2 && range[0] <= range[1])
@@ -135,7 +165,7 @@ class EqualizerController(
             }
             val frequencies = List(bandCount) { (eq.getCenterFreq(it.toShort()) / 1000).toInt() }
             clamped.forEachIndexed { i, level -> eq.setBandLevel(i.toShort(), level.toShort()) }
-            eq.enabled = eqEnabled.value // Apply every gain before making the effect audible.
+            check(eq.setEnabled(eqEnabled.value) == AudioEffect.SUCCESS) // Gains precede enable.
             eqBandLevels.clear(); eqBandLevels.addAll(clamped)
             eqBandHz.clear(); eqBandHz.addAll(frequencies)
             eqBandCount.value = bandCount
@@ -148,9 +178,9 @@ class EqualizerController(
         var pendingBoost: BassBoost? = null
         try {
             val bb = createBassBoost(target).also { pendingBoost = it }
-            bb.enabled = false
+            check(bb.setEnabled(false) == AudioEffect.SUCCESS)
             bb.setStrength(bassBoostStrength.value.coerceIn(0, 1000).toShort())
-            bb.enabled = bassBoostEnabled.value
+            check(bb.setEnabled(bassBoostEnabled.value) == AudioEffect.SUCCESS)
             bassBoost = bb
         } catch (_: Throwable) {
             runCatching { pendingBoost?.release() }

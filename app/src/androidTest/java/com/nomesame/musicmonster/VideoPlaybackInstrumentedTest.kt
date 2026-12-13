@@ -3,16 +3,12 @@ package com.nomesame.musicmonster
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
-import androidx.activity.compose.setContent
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nomesame.musicmonster.playback.VideoPlaybackConnection
-import com.nomesame.musicmonster.ui.components.VideoPlayerDialog
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -34,9 +30,8 @@ class VideoPlaybackInstrumentedTest {
         @Suppress("UNCHECKED_CAST") return result as T
     }
     private fun await(condition: () -> Boolean) {
-        val deadline = SystemClock.uptimeMillis() + 15_000
-        while (!condition() && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(50)
-        assertTrue("Video playback condition timed out", condition())
+        // Advance Compose frames while Binder/Surface callbacks settle; sleeping stalls the test clock.
+        compose.waitUntil(15_000, condition)
     }
     @Test fun visibleVideoUsesOnePlayerAndClosingItKeepsAudioPositionAndQueue() {
         val host = launchComposeHost()
@@ -63,6 +58,7 @@ class VideoPlaybackInstrumentedTest {
         val oldPosition = main { player.currentPosition }
         val oldPlaying = main { player.playWhenReady }
         val oldVolume = main { player.volume }
+        val oldRepeat = main { player.repeatMode }
         val oldState = main { player.playbackState }
         val prefs = ctx.getSharedPreferences("music_prefs", Context.MODE_PRIVATE)
         val keys = listOf(MusicService.PREF_LAST_SONG_ID, MusicService.PREF_LAST_POSITION, MusicService.PREF_SHUFFLE_ENABLED)
@@ -71,18 +67,26 @@ class VideoPlaybackInstrumentedTest {
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() { firstFrame = true }
         }
-        var open by mutableStateOf(true)
+        var video: VideoActivity? = null
         try {
             main {
                 player.addListener(listener)
                 player.volume = 0f
+                player.repeatMode = Player.REPEAT_MODE_ONE // Keep the 8-second owned clip alive during UI checks.
                 player.setMediaItem(MediaItem.Builder().setMediaId("owned-video").setUri(Uri.fromFile(file)).build())
                 player.prepare()
                 player.play()
-                host.setContent { MaterialTheme { if (open) VideoPlayerDialog { open = false } } }
+                host.startActivity(android.content.Intent(ctx, VideoActivity::class.java))
             }
+            // Exercise the production video screen, not the retired dialog that no app entry uses.
+            video = awaitResumedTestActivity(VideoActivity::class.java)
             compose.onNodeWithTag("video_player").assertIsDisplayed()
-            await { main { firstFrame && player.isPlaying && player.videoSize.height == 240 } }
+            try { await { main { firstFrame && player.isPlaying && player.videoSize.height == 240 } } }
+            catch (error: AssertionError) {
+                throw AssertionError(main { "firstFrame=$firstFrame playing=${player.isPlaying} state=${player.playbackState} " +
+                    "size=${player.videoSize.width}x${player.videoSize.height} tracks=${player.currentTracks.groups.map { it.type }} " +
+                    "error=${player.playerError}" }, error)
+            }
             main { player.seekTo(1000) }
             await { main { player.currentPosition >= 1000 } }
             // A decoder callback alone is insufficient: verify a real blue fixture frame
@@ -90,7 +94,27 @@ class VideoPlaybackInstrumentedTest {
             await {
                 val bitmap = requireNotNull(inst.uiAutomation.takeScreenshot())
                 try {
-                    val pixel = bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)
+                    val point = main {
+                        val type = Class.forName("android.view.WindowManagerGlobal")
+                        val manager = type.getDeclaredMethod("getInstance").invoke(null)
+                        @Suppress("UNCHECKED_CAST")
+                        val roots = type.getDeclaredField("mViews").apply { isAccessible = true }.get(manager) as List<android.view.View>
+                        fun children(view: android.view.View): List<android.view.View> = listOf(view) +
+                            if (view is android.view.ViewGroup) (0 until view.childCount).flatMap { children(view.getChildAt(it)) }
+                            else emptyList()
+                        val surface = roots.flatMap(::children).filterIsInstance<androidx.media3.ui.PlayerView>()
+                            .single().videoSurfaceView!!
+                        val xy = IntArray(2)
+                        surface.getLocationOnScreen(xy)
+                        // Sample the actual video surface away from the central transport overlay.
+                        (xy[0] + surface.width / 4) to (xy[1] + surface.height / 4)
+                    }
+                    if (InstrumentationRegistry.getArguments().getString("captureUi") == "true") {
+                        File(ctx.cacheDir, "video-pixel-diagnostic.png").outputStream().use {
+                            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+                        }
+                    }
+                    val pixel = bitmap.getPixel(point.first, point.second)
                     android.graphics.Color.blue(pixel) > 150 && android.graphics.Color.red(pixel) < 40
                 } finally { bitmap.recycle() }
             }
@@ -122,10 +146,11 @@ class VideoPlaybackInstrumentedTest {
             assertEquals(paused, main { player.currentPosition })
         } finally {
             main {
-                open = false
+                video?.finish()
                 player.removeListener(listener)
                 player.pause()
                 player.volume = oldVolume
+                player.repeatMode = oldRepeat
                 if (oldItems.isEmpty()) player.clearMediaItems()
                 else player.setMediaItems(oldItems, oldIndex.coerceIn(oldItems.indices), oldPosition)
                 if (oldState == Player.STATE_READY || oldState == Player.STATE_BUFFERING) player.prepare()

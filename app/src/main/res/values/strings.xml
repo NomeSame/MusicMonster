@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="playlist_reorder_song">Reorder song</string>
+    <string name="playlist_move_up">Move up</string>
+    <string name="playlist_move_down">Move down</string>
+    <string name="open_audio_failed">This audio file could not be opened. Check that it is still available and readable.</string>
     <string name="app_name">Music Monster</string>
     <string name="no_song_selected">No song selected</string>
     <string name="accent_color">Accent color</string>
@@ -137,4 +141,12 @@
     <string name="library_search_clear">Clear search</string>
     <string name="library_search_empty">No matching titles</string>
     <string name="library_best_match">Best match</string>
+    <string name="playlist_export_succeeded">Playlists exported.</string>
+    <string name="playlist_export_failed">Export failed. The file could not be written completely. Choose a destination and try again.</string>
+    <string name="playlist_import_succeeded">Playlists imported.</string>
+    <string name="playlist_import_unchanged">Import complete. No changes were needed.</string>
+    <string name="playlist_import_empty">The file contains no usable playlists.</string>
+    <string name="playlist_import_unreadable">The file could not be read. Select it again and check access.</string>
+    <string name="playlist_import_invalid">This is not a valid playlist file. Existing playlists were not changed.</string>
+    <string name="playlist_import_too_large">The file is too large for playlist import.</string>
 </resources>

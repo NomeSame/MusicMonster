@@ -15,6 +15,48 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [24, 34])
 class PlaylistBoundaryTest {
+    @Test fun deeplyNestedImportIsRejectedWithoutChangingExistingPlaylists() {
+        val original = playlist("keep", "Keep", "song")
+        val target = mutableStateListOf(original)
+        assertNull(repo.importInto("[".repeat(10000) + "]".repeat(10000), target, 0))
+        assertSame(original, target.single())
+        assertEquals(listOf("song"), original.songIds.toList())
+    }
+
+    @Test fun oversizedImportStreamIsRejectedAndClosed() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val uri = android.net.Uri.parse("content://owned/large-playlists")
+        var closed = false
+        val input = object : java.io.ByteArrayInputStream(ByteArray(4 * 1024 * 1024 + 1) { 32 }) {
+            override fun close() { closed = true; super.close() }
+        }
+        org.robolectric.Shadows.shadowOf(context.contentResolver).registerInputStream(uri, input)
+        assertNull(repo.readText(uri))
+        assertTrue(closed)
+    }
+
+    @Test fun bracketsAndEscapedQuotesInPlaylistNamesDoNotCountAsNesting() {
+        val name = "[".repeat(100) + "\"escaped\"\\" + "]".repeat(100)
+        val raw = org.json.JSONArray().put(org.json.JSONObject().put("name", name)).toString()
+        val target = mutableStateListOf<Playlist>()
+        assertNotNull(repo.importInto(raw, target, 0))
+        assertEquals(name, target.single().name)
+    }
+
+    @Test fun oversizedRawImportIsRejectedBeforeChangingTheTarget() {
+        val original = playlist("keep", "Keep", "song")
+        val target = mutableStateListOf(original)
+        assertNull(repo.importInto(" ".repeat(4 * 1024 * 1024) + "[]", target, 0))
+        assertSame(original, target.single())
+    }
+
+    @Test fun lenientCommentsAndStringsCannotHideExcessiveNesting() {
+        val target = mutableStateListOf<Playlist>()
+        assertNotNull(repo.importInto("/* ${"[".repeat(100)} */ [{name:'Single quoted [title]',songs:[]}]", target, 0))
+        assertEquals("Single quoted [title]", target.single().name)
+        assertNull(repo.importInto("/* ] */" + "[".repeat(100) + "]".repeat(100), target, 0))
+    }
+
     private lateinit var prefs: android.content.SharedPreferences
     private lateinit var repo: PlaylistRepository
     private fun playlist(id: String, name: String, vararg songs: String) =

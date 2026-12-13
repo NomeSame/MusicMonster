@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -95,10 +94,11 @@ class LibrarySearchUiTest {
         compose.onNodeWithTag("song_row_sonne").assertDoesNotExist()
         compose.onNodeWithTag("library_search").performImeAction()
         compose.onNodeWithText("Best match").assertExists()
-        compose.onRoot().captureToImage().asAndroidBitmap().let { bitmap ->
+        requireNotNull(inst.uiAutomation.takeScreenshot()).let { bitmap ->
             File(inst.targetContext.getExternalFilesDir(null), "search-ui-preview.png").outputStream().use {
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
             }
+            bitmap.recycle()
         }
         compose.runOnIdle { assertEquals(songs, vm.songs.value) }
     }

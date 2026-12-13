@@ -51,14 +51,15 @@ fun EqualizerPanel(
     bassBoost: BassBoost?,
     eqEnabled: Boolean,
     onEqEnabledChanged: (Boolean) -> Unit,
-    eqBandLevels: MutableList<Int>,
+    eqBandLevels: List<Int>,
     eqBandHz: List<Int>,
     bassBoostEnabled: Boolean,
     onBassBoostEnabled: (Boolean) -> Unit,
     bassBoostStrength: Int,
     onBassBoostStrength: (Int) -> Unit,
     presetLabel: String,
-    onPresetSelected: (String) -> Unit
+    onPresetSelected: (String) -> Unit,
+    onBandLevelChanged: (Int, Int) -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -84,10 +85,7 @@ fun EqualizerPanel(
             Switch(
                 modifier = Modifier.align(Alignment.CenterEnd),
                 checked = eqEnabled,
-                onCheckedChange = {
-                    onEqEnabledChanged(it)
-                    equalizer?.enabled = it
-                },
+                onCheckedChange = onEqEnabledChanged,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = accent,
                     checkedTrackColor = accent.copy(alpha = 0.5f),
@@ -160,10 +158,7 @@ fun EqualizerPanel(
             )
             Switch(
                 checked = bassBoostEnabled,
-                onCheckedChange = {
-                    onBassBoostEnabled(it)
-                    bassBoost?.enabled = it
-                },
+                onCheckedChange = onBassBoostEnabled,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = accent,
                     checkedTrackColor = accent.copy(alpha = 0.5f),
@@ -178,7 +173,6 @@ fun EqualizerPanel(
             onValueChange = { newValue ->
                 val value = newValue.toInt()
                 onBassBoostStrength(value)
-                runCatching { bassBoost?.setStrength(value.toShort()) }
             },
             colors = SliderDefaults.colors(
                 thumbColor = accent,
@@ -217,8 +211,7 @@ fun EqualizerPanel(
                 valueRange = minLevel.toFloat()..maxLevel.toFloat(),
                 onValueChange = { newValue ->
                     val newLevel = newValue.toInt()
-                    if (bandIndex < eqBandLevels.size) eqBandLevels[bandIndex] = newLevel
-                    runCatching { equalizer.setBandLevel(band, newLevel.toShort()) }
+                    onBandLevelChanged(bandIndex, newLevel)
                 },
                 colors = SliderDefaults.colors(
                     thumbColor = accent,
@@ -249,7 +242,8 @@ private fun EqualizerPanelPreview() {
         bassBoostStrength = 600,
         onBassBoostStrength = {},
         presetLabel = "Flat",
-        onPresetSelected = {}
+        onPresetSelected = {},
+        onBandLevelChanged = { _, _ -> }
     )
 }
 

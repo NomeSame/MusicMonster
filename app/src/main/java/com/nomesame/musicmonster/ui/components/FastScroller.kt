@@ -34,6 +34,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.nomesame.musicmonster.Song
@@ -109,6 +110,7 @@ fun FastScroller(
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
                 .width(56.dp)
+                .testTag("fast_scroller_track")
                 // Keep the grabbable zone clear of the screen's extreme edge,
                 // where Android's back-gesture lives (systemGestureExclusion has
                 // a ~200dp/edge cap and can't protect a full-height bar alone).
@@ -121,17 +123,21 @@ fun FastScroller(
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         isDragging = true
-                        jumpTo(down.position.y)
-                        down.consume()
-                        // Follow the same finger through every move until it lifts.
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            jumpTo(change.position.y)
-                            change.consume()
-                            if (!change.pressed) break
+                        try {
+                            jumpTo(down.position.y)
+                            down.consume()
+                            // Follow the same finger through every move until it lifts.
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                jumpTo(change.position.y)
+                                change.consume()
+                                if (!change.pressed) break
+                            }
+                        } finally {
+                            isDragging = false
+                            dragLetter = ""
                         }
-                        isDragging = false
                     }
                 }
         ) {

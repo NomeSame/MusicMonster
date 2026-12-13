@@ -45,11 +45,16 @@ class PlaybackConnection(
     private val _nowPlayingTitle = MutableStateFlow<String?>(null)
     val nowPlayingTitle: StateFlow<String?> = _nowPlayingTitle.asStateFlow()
 
+    private val _nextUpTitle = MutableStateFlow<String?>(null)
+    val nextUpTitle: StateFlow<String?> = _nextUpTitle.asStateFlow()
+
     private val _nowPlayingId = MutableStateFlow<String?>(null)
     val nowPlayingId: StateFlow<String?> = _nowPlayingId.asStateFlow()
 
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
+    private val _errorMessage = MutableStateFlow<String?>(null)
+    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
     private val _isShuffled = MutableStateFlow(false)
     val isShuffled: StateFlow<Boolean> = _isShuffled.asStateFlow()
@@ -120,6 +125,7 @@ class PlaybackConnection(
         val registered = object : MediaControllerCompat.Callback() {
             override fun onPlaybackStateChanged(state: PlaybackStateCompat?) {
                 if (mediaController !== controller) return
+                _errorMessage.value = state?.errorMessage?.toString()
                 _isPlaying.value = state?.state == PlaybackStateCompat.STATE_PLAYING
                 _position.value = (state?.position ?: 0L).coerceAtLeast(0L)
             }
@@ -145,6 +151,9 @@ class PlaybackConnection(
                 if (extras?.containsKey("audio_session_id") == true) {
                     notifyAudioSession(extras.getInt("audio_session_id"))
                 }
+                if (extras?.containsKey("next_song_title") == true) {
+                    _nextUpTitle.value = extras.getString("next_song_title")
+                }
             }
 
             override fun onSessionDestroyed() {
@@ -161,6 +170,7 @@ class PlaybackConnection(
         controller.registerCallback(registered, handler)
 
         _isPlaying.value = controller.playbackState?.state == PlaybackStateCompat.STATE_PLAYING
+        _errorMessage.value = controller.playbackState?.errorMessage?.toString()
         _isShuffled.value = controller.shuffleMode == PlaybackStateCompat.SHUFFLE_MODE_ALL
         _nowPlayingTitle.value = controller.metadata
             ?.getString(MediaMetadataCompat.METADATA_KEY_TITLE)
@@ -170,6 +180,7 @@ class PlaybackConnection(
             ?.getLong(MediaMetadataCompat.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
         _position.value = (controller.playbackState?.position ?: 0L).coerceAtLeast(0L)
         notifyAudioSession(controller.extras?.getInt("audio_session_id") ?: 0)
+        _nextUpTitle.value = controller.extras?.getString("next_song_title")
         _isReady.value = true
     }
 
@@ -188,8 +199,10 @@ class PlaybackConnection(
         boundToken = null
         _isReady.value = false
         _isPlaying.value = false
+        _errorMessage.value = null
         _isShuffled.value = false
         _nowPlayingTitle.value = null
+        _nextUpTitle.value = null
         _nowPlayingId.value = null
         _duration.value = 0L
         _position.value = 0L

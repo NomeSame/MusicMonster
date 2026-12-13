@@ -13,14 +13,16 @@ import org.robolectric.annotation.Config
 @Config(sdk = [24, 34])
 class EqualizerSessionTest {
     private class Eq(id: Int, private val fail: Boolean = false, private val nativePreset: Boolean = false,
-        private val quantum: Int = 1) : Equalizer(0, id) {
+        private val quantum: Int = 1, private val bands: Short = 5) : Equalizer(0, id) {
         val events = mutableListOf<String>()
         val levels = IntArray(5) { 900 } // Deliberately non-neutral OEM defaults.
         var releases = 0
         var vendorPresets = 0
         var propertyWrites = 0
         var rejectProperties = false
-        override fun getNumberOfBands(): Short = 5
+        var rejectEnabled = false
+        var enableStatus = 0
+        override fun getNumberOfBands(): Short = bands
         override fun getNumberOfPresets(): Short = if (nativePreset) 1 else 0
         override fun getPresetName(preset: Short) = "Metal"
         override fun usePreset(preset: Short) { vendorPresets++; levels.fill(1200) }
@@ -36,9 +38,11 @@ class EqualizerSessionTest {
         override fun setBandLevel(band: Short, level: Short) {
             events.add("band")
             if (fail) throw IllegalStateException("Owned OEM failure")
-            levels[band.toInt()] = level.toInt()
+            levels[band.toInt()] = level.toInt() / quantum * quantum
         }
         override fun setEnabled(enabled: Boolean): Int {
+            if (rejectEnabled) throw IllegalStateException("Owned lost AudioFX control")
+            if (enableStatus != 0) return enableStatus
             events.add("enabled:$enabled")
             return super.setEnabled(enabled)
         }
@@ -46,9 +50,14 @@ class EqualizerSessionTest {
     }
     private class Boost(id: Int) : BassBoost(0, id) {
         val events = mutableListOf<String>()
+        val strengths = mutableListOf<Short>()
         var releases = 0
-        override fun setStrength(strength: Short) { events.add("strength") }
+        var rejectEnabled = false
+        var enableStatus = 0
+        override fun setStrength(strength: Short) { events.add("strength"); strengths.add(strength) }
         override fun setEnabled(enabled: Boolean): Int {
+            if (rejectEnabled) throw IllegalStateException("Owned lost bass control")
+            if (enableStatus != 0) return enableStatus
             events.add("enabled:$enabled")
             return super.setEnabled(enabled)
         }
@@ -197,6 +206,71 @@ class EqualizerSessionTest {
             assertSame(eq, f.controller.equalizer)
             assertEquals(1, f.eqs.size)
             assertNull(f.controller.bassBoost)
+        } finally { f.controller.setupForSession(0) }
+    }
+    @Test fun invalidDeviceBandCountReleasesEqualizerWithoutLosingBassBoost() {
+        lateinit var eq: Eq
+        val controller = EqualizerController({ Eq(it, bands = 0).also { value -> eq = value } }, { Boost(it) })
+        try {
+            controller.setupForSession(42)
+            assertNull(controller.equalizer)
+            assertEquals(1, eq.releases)
+            assertNotNull(controller.bassBoost)
+        } finally { controller.setupForSession(0) }
+    }
+    @Test fun extremeBassStrengthIsClampedBeforeReachingTheNativeHandle() {
+        for ((input, expected) in listOf(Int.MIN_VALUE to 0, Int.MAX_VALUE to 1000)) {
+            val f = Fixture()
+            try {
+                f.controller.bassBoostStrength.value = input
+                f.controller.setupForSession(42)
+                assertEquals(listOf(expected.toShort()), f.boosts.single().strengths)
+            } finally { f.controller.setupForSession(0) }
+        }
+    }
+    @Test fun failedEqualizerToggleCannotCrashOrPublishAnUnacceptedState() {
+        val f = Fixture()
+        try {
+            f.controller.setupForSession(42)
+            f.eqs.single().rejectEnabled = true
+            assertFalse(f.controller.setEqualizerEnabled(false))
+            assertTrue(f.controller.eqEnabled.value)
+        } finally { f.controller.setupForSession(0) }
+    }
+    @Test fun failedBassToggleCannotCrashOrPublishAnUnacceptedState() {
+        val f = Fixture()
+        try {
+            f.controller.setupForSession(42)
+            f.boosts.single().rejectEnabled = true
+            assertFalse(f.controller.setBassBoostEnabled(true))
+            assertFalse(f.controller.bassBoostEnabled.value)
+        } finally { f.controller.setupForSession(0) }
+    }
+    @Test fun rejectedNativeEnableStatusDoesNotPublishAnUnacceptedState() {
+        val f = Fixture()
+        try {
+            f.controller.setupForSession(42)
+            f.eqs.single().enableStatus = android.media.audiofx.AudioEffect.ERROR_INVALID_OPERATION
+            f.boosts.single().enableStatus = android.media.audiofx.AudioEffect.ERROR_DEAD_OBJECT
+            assertFalse(f.controller.setEqualizerEnabled(false))
+            assertFalse(f.controller.setBassBoostEnabled(true))
+            assertTrue(f.controller.eqEnabled.value)
+            assertFalse(f.controller.bassBoostEnabled.value)
+        } finally { f.controller.setupForSession(0) }
+    }
+    @Test fun manualBandAndBassWritesAreBoundedAndReflectAcceptedValues() {
+        val f = Fixture(quantum = 100)
+        try {
+            f.controller.setupForSession(42)
+            assertFalse(f.controller.setBandLevel(-1, 0))
+            assertFalse(f.controller.setBandLevel(5, 0))
+            assertTrue(f.controller.setBandLevel(0, 1149))
+            assertEquals(1100, f.controller.eqBandLevels[0])
+            assertTrue(f.controller.setBandLevel(0, Int.MAX_VALUE))
+            assertEquals(1500, f.controller.eqBandLevels[0])
+            assertTrue(f.controller.setBassBoostStrength(Int.MAX_VALUE))
+            assertEquals(1000, f.controller.bassBoostStrength.value)
+            assertEquals(1000.toShort(), f.boosts.single().strengths.last())
         } finally { f.controller.setupForSession(0) }
     }
 }

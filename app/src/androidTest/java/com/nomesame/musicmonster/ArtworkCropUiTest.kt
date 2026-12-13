@@ -77,7 +77,7 @@ class ArtworkCropUiTest {
         }
         // Compose dialog capture requires API 28. A real display screenshot works on API 24.
         compose.waitForIdle()
-        val bounds = node.fetchSemanticsNode().boundsInWindow
+        val bounds = node.fetchSemanticsNode().boundsInRoot
         val screenshot = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
         val location = IntArray(2)
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
@@ -85,20 +85,39 @@ class ArtworkCropUiTest {
             val manager = type.getDeclaredMethod("getInstance").invoke(null)
             @Suppress("UNCHECKED_CAST")
             val views = type.getDeclaredField("mViews").apply { isAccessible = true }.get(manager) as List<android.view.View>
-            views.last { it.isShown && it !== host.window.decorView }.getLocationOnScreen(location)
+            fun composeView(view: android.view.View): android.view.View? {
+                if (view.javaClass.simpleName == "AndroidComposeView") return view
+                if (view is android.view.ViewGroup) {
+                    repeat(view.childCount) { index -> composeView(view.getChildAt(index))?.let { return it } }
+                }
+                return null
+            }
+            val dialog = views.last { it.isShown && it !== host.window.decorView }
+            requireNotNull(composeView(dialog)).getLocationOnScreen(location)
         }
         return try { screenshot.getPixel(location[0] + bounds.center.x.toInt(), location[1] + bounds.center.y.toInt()) }
             finally { screenshot.recycle() }
+    }
+    private fun assertPreviewColor(expected: Int) {
+        // Real display compositing on API24 rounds solid channels by up to 2/255
+        // (the saved green fixture screenshot is RGB 2,254,2). Keep direct capture exact.
+        val tolerance = if (android.os.Build.VERSION.SDK_INT < 28) 3 else 0
+        compose.waitUntil(5000) {
+            val actual = previewColor()
+            listOf(16, 8, 0).all { shift ->
+                kotlin.math.abs((actual shr shift and 255) - (expected shr shift and 255)) <= tolerance
+            }
+        }
     }
 
     @Test fun portraitSliderChangesTheActualPreviewPixels() {
         compose.onNodeWithTag("artwork_crop_x").assertIsNotEnabled()
         compose.onNodeWithTag("artwork_crop_y").assertIsEnabled()
-        assertEquals(android.graphics.Color.GREEN, previewColor())
+        assertPreviewColor(android.graphics.Color.GREEN)
         setProgress("artwork_crop_y", 0f)
-        assertEquals(android.graphics.Color.RED, previewColor())
+        assertPreviewColor(android.graphics.Color.RED)
         setProgress("artwork_crop_y", 1f)
-        assertEquals(android.graphics.Color.BLUE, previewColor())
+        assertPreviewColor(android.graphics.Color.BLUE)
     }
     @Test fun draggingThePreviewUpdatesPositionWithoutChangingTheOtherAxis() {
         compose.onNodeWithTag("artwork_crop_preview").performScrollTo().performTouchInput {
@@ -114,10 +133,10 @@ class ArtworkCropUiTest {
         compose.onNodeWithTag("artwork_crop_x").assertIsEnabled()
         compose.onNodeWithTag("artwork_crop_y").assertIsNotEnabled()
         setProgress("artwork_crop_x", 1f)
-        assertEquals(android.graphics.Color.BLUE, previewColor())
+        assertPreviewColor(android.graphics.Color.BLUE)
         compose.onNodeWithText("Zentrieren").performClick()
         compose.runOnIdle { assertEquals(ArtworkCrop(), position.value) }
-        assertEquals(android.graphics.Color.GREEN, previewColor())
+        assertPreviewColor(android.graphics.Color.GREEN)
     }
     @Test fun missingOrDisabledBackgroundHasNoEditableSliders() {
         compose.runOnIdle { source.value = null }
@@ -130,7 +149,7 @@ class ArtworkCropUiTest {
         compose.onNodeWithTag("artwork_crop_x").assertIsEnabled()
         compose.onNodeWithTag("artwork_crop_y").assertIsEnabled()
         setProgress("artwork_crop_y", 0f)
-        assertEquals(android.graphics.Color.RED, previewColor())
+        assertPreviewColor(android.graphics.Color.RED)
         compose.runOnIdle { assertEquals(2f, position.value.zoom, 0f) }
         compose.onNodeWithText("Zentrieren").performClick()
         compose.runOnIdle { assertEquals(ArtworkCrop(), position.value) }

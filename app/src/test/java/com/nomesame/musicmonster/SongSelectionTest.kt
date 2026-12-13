@@ -37,9 +37,9 @@ class SongSelectionTest {
         assertEquals(setOf("b"), state.ids)
         assertFalse(state.allSelected(listOf("b", "d")))
     }
-    @Test fun playlistOrderFollowsLibraryAndSkipsDuplicatesAndStaleIds() {
-        val state = SongSelection(true, linkedSetOf("c", "missing", "a", "b"))
-        assertEquals(listOf("a", "b", "c"), state.orderedIds(listOf("a", "a", "b", "c")))
+    @Test fun playlistOrderFollowsLatestSelectionAndSkipsDuplicatesAndStaleIds() {
+        val state = SongSelection(true, linkedSetOf("c", "missing", "a", "b")).toggle("a").toggle("a")
+        assertEquals(listOf("a", "b", "c"), state.newestFirst(listOf("b", "a", "a", "c")))
     }
     @Test fun unicodeIdsRemainDistinct() {
         val ids = listOf("😀", "ä", "A", "a", "曲")
@@ -49,7 +49,7 @@ class SongSelectionTest {
         val ids = (0 until 10000).map { "song_$it" }
         val selected = SongSelection(true).toggleAll(ids)
         assertEquals(10000, selected.ids.size)
-        assertEquals(ids, selected.orderedIds(ids))
+        assertEquals(ids.asReversed(), selected.newestFirst(ids))
         assertTrue(selected.toggleAll(ids).ids.isEmpty())
     }
 }

@@ -119,9 +119,10 @@ class MusicService : Service() {
     }
 
     private var restoringPlayback = true
+    private val externalAudio = com.nomesame.musicmonster.playback.ExternalAudioPlayback()
     private val playbackCheckpoints by lazy {
         PlaybackCheckpointController(PlaybackStateRepository(prefs), snapshot = {
-            if (playerReleased || restoringPlayback) null
+            if (playerReleased || restoringPlayback || externalAudio.active) null
             else player.currentMediaItem?.let {
                 PlaybackResumeState(it.mediaId, player.currentPosition.coerceAtLeast(0L), player.shuffleModeEnabled)
             }
@@ -328,6 +329,14 @@ class MusicService : Service() {
 
         // Keep notification in sync if user changes track / state
         player.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(Player.EVENT_TIMELINE_CHANGED,
+                        Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+                        Player.EVENT_REPEAT_MODE_CHANGED)) {
+                    updateSessionExtras()
+                }
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playbackCheckpoints.setPlaying(isPlaying)
                 setPlaybackState(isPlaying)
@@ -347,6 +356,11 @@ class MusicService : Service() {
                     setPlaybackState(player.isPlaying)
                     updateNotification(player.isPlaying)
                 }
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                setPlaybackState(false)
+                updateNotification(false)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -416,11 +430,12 @@ class MusicService : Service() {
     ) {
         if (playerReleased) return
         val (items, itemTitles, _) = loaded
-        if (!catalogOnly) titles = itemTitles
+        val preserveQueue = catalogOnly || externalAudio.active
+        if (!preserveQueue) titles = itemTitles
         libraryItems = items.associateBy { it.mediaId }
         libraryTitles = items.zip(itemTitles).associate { it.first.mediaId to it.second }
 
-        if (restoreLastSession) {
+        if (restoreLastSession && !preserveQueue) {
             restoringPlayback = true
             try {
                 // Read before setMediaItems: its transition callback must not overwrite the saved session.
@@ -439,11 +454,12 @@ class MusicService : Service() {
             } finally {
                 restoringPlayback = false
             }
-        } else if (!catalogOnly) {
+        } else if (!preserveQueue) {
             applyReloadedLibrary(items)
         }
 
         libraryReady = true
+        if (preserveQueue) restoringPlayback = false
         updateSessionMetadata()
         setPlaybackState(player.isPlaying)
         updateNotification(player.isPlaying)
@@ -461,6 +477,11 @@ class MusicService : Service() {
      * library was still loading.
      */
     private fun startPlayback(mediaId: String?) {
+        if (externalAudio.active && mediaId != null && libraryItems.containsKey(mediaId)) {
+            titles = libraryItems.keys.map { libraryTitles[it] ?: it }
+            player.setMediaItems(libraryItems.values.toList())
+            externalAudio.leave()
+        }
         // A catalog refresh never changes a live queue. A later explicit play can select a new item.
         if (mediaId != null && (0 until player.mediaItemCount).none { player.getMediaItemAt(it).mediaId == mediaId }) {
             val selected = libraryItems[mediaId] ?: return
@@ -484,8 +505,10 @@ class MusicService : Service() {
 
     private fun updateSessionMetadata() {
         val idx = player.currentMediaItemIndex
-        val currentTitle = if (idx in titles.indices) titles[idx] else playbackText(R.string.no_song_selected)
-        val currentId = if (idx in titles.indices) player.getMediaItemAt(idx).mediaId else null
+        val hasItem = idx in 0 until player.mediaItemCount
+        val currentTitle = if (hasItem) titles.getOrNull(idx) ?: playbackText(R.string.no_song_selected)
+            else playbackText(R.string.no_song_selected)
+        val currentId = if (hasItem) player.getMediaItemAt(idx).mediaId else null
         val duration = player.duration.takeIf { it > 0L } ?: 0L
 
         session.setMetadata(
@@ -498,6 +521,7 @@ class MusicService : Service() {
                 }
                 .build()
         )
+        updateSessionExtras()
     }
 
     private fun updateSessionExtras() {
@@ -506,6 +530,7 @@ class MusicService : Service() {
         // attached to a dead audio session were never released.
         session.setExtras(Bundle().apply {
             putInt("audio_session_id", player.audioSessionId)
+            putString("next_song_title", titles.getOrNull(player.nextMediaItemIndex))
         })
     }
 
@@ -526,6 +551,17 @@ class MusicService : Service() {
     }
 
     private fun handleCommand(intent: Intent?): Int {
+        if (intent?.action == com.nomesame.musicmonster.playback.ExternalAudioRequest.ACTION) {
+            pendingPlayback.pause()
+            pendingCommands.removeAll { it.action == ACTION_PLAY_PLAYLIST }
+            if (externalAudio.open(intent, player) { titles = it }) {
+                updateSessionMetadata()
+                updateSessionExtras()
+                setPlaybackState(player.isPlaying)
+                updateNotification(player.isPlaying)
+            }
+            return START_STICKY
+        }
         if (intent?.action == ACTION_RENAME_SONG) {
             val oldId = intent.getStringExtra("rename_old_id") ?: return START_STICKY
             val id = intent.getStringExtra("rename_new_id") ?: return START_STICKY
@@ -678,11 +714,16 @@ class MusicService : Service() {
                     PlaybackStateCompat.ACTION_STOP
 
         val state =
-            if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
+            if (externalAudio.active && player.playerError != null) PlaybackStateCompat.STATE_ERROR
+            else if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
 
         session.setPlaybackState(
             PlaybackStateCompat.Builder()
                 .setActions(actions)
+                .apply {
+                    if (state == PlaybackStateCompat.STATE_ERROR) setErrorMessage(
+                        PlaybackStateCompat.ERROR_CODE_APP_ERROR, playbackText(R.string.open_audio_failed))
+                }
                 .setState(
                     state,
                     // Never publish a negative position. ExoPlayer reports one
@@ -835,15 +876,27 @@ class MusicService : Service() {
             return
         }
 
-        val targetIndex = currentId?.let { id ->
+        val matchingIndex = currentId?.let { id ->
             items.indexOfFirst { it.mediaId == id }.takeIf { it >= 0 }
-        } ?: 0
+        }
+        val targetIndex = matchingIndex ?: 0
+        val targetPosition = if (matchingIndex != null) currentPosition.coerceAtLeast(0L) else 0L
 
-        player.setMediaItems(items, targetIndex, currentPosition.coerceAtLeast(0L))
-        player.prepare()
+        val wasRestoring = restoringPlayback
+        restoringPlayback = true
+        try {
+            player.setMediaItems(items, targetIndex, targetPosition)
+            if (restored != null) {
+                player.shuffleModeEnabled = restored.third
+                session.setShuffleMode(if (restored.third) PlaybackStateCompat.SHUFFLE_MODE_ALL
+                    else PlaybackStateCompat.SHUFFLE_MODE_NONE)
+            }
+            player.prepare()
+        } finally { restoringPlayback = wasRestoring }
         if (player.shuffleModeEnabled) {
             reshufflePlaylist()
         }
+        savePlaybackState()
     }
 
     private fun setPlaylistAndPlay(ids: List<String>, startId: String?, originalStartIndex: Int? = null) {
@@ -855,6 +908,7 @@ class MusicService : Service() {
             libraryItems[id]?.let { item -> item to (libraryTitles[id] ?: item.mediaId) }
         }
         if (resolved.isEmpty()) return
+        externalAudio.leave()
         val items = resolved.map { it.first }
         titles = resolved.map { it.second }
         player.setMediaItems(items, startIndex, 0L)

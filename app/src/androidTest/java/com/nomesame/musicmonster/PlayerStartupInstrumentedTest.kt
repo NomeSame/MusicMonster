@@ -11,7 +11,8 @@ class PlayerStartupInstrumentedTest {
     private fun assertLibrary(fixture: PlayerLaunchFixture) {
         compose.waitUntil(15_000) { compose.onAllNodesWithTag("player_expand").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("player_expand").assertContentDescriptionEquals("Show equalizer / timer / playlists")
-        compose.onAllNodesWithText(fixture.name).onFirst().assertIsDisplayed()
+        compose.waitUntil(15_000) { compose.onAllNodesWithText(fixture.name).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithText(fixture.name).onFirst().performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("song_list_foreground").assertIsDisplayed()
         compose.onNodeWithTag("video_player").assertDoesNotExist()
     }

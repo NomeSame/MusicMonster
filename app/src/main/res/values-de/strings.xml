@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="playlist_reorder_song">Titel verschieben</string>
+    <string name="playlist_move_up">Nach oben verschieben</string>
+    <string name="playlist_move_down">Nach unten verschieben</string>
+    <string name="open_audio_failed">Diese Audiodatei konnte nicht geöffnet werden. Prüfe, ob sie noch verfügbar und lesbar ist.</string>
     <string name="app_name">Music Monster</string>
     <string name="no_song_selected">Kein Song ausgewählt</string>
     <string name="accent_color">Akzentfarbe</string>
@@ -137,4 +141,12 @@
     <string name="library_search_clear">Suche löschen</string>
     <string name="library_search_empty">Keine passenden Titel</string>
     <string name="library_best_match">Beste Treffer</string>
+    <string name="playlist_export_succeeded">Playlists exportiert.</string>
+    <string name="playlist_export_failed">Export fehlgeschlagen. Die Datei konnte nicht vollständig geschrieben werden. Wähle ein Ziel und versuche es erneut.</string>
+    <string name="playlist_import_succeeded">Playlists importiert.</string>
+    <string name="playlist_import_unchanged">Import abgeschlossen. Es waren keine Änderungen nötig.</string>
+    <string name="playlist_import_empty">Die Datei enthält keine verwendbaren Playlists.</string>
+    <string name="playlist_import_unreadable">Die Datei konnte nicht gelesen werden. Wähle sie erneut und prüfe den Zugriff.</string>
+    <string name="playlist_import_invalid">Keine gültige Playlist-Datei. Vorhandene Playlists wurden nicht geändert.</string>
+    <string name="playlist_import_too_large">Die Datei ist zu groß für den Playlist-Import.</string>
 </resources>
