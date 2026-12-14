@@ -26,7 +26,8 @@ import com.nomesame.musicmonster.model.LibraryView
 fun LibrarySongList(view: LibraryView, listState: LazyListState, currentId: String?,
     selecting: Boolean, selectedIds: Set<String>, existingCounts: Map<String, Int>,
     text: Color, muted: Color, accent: Color, onFolder: (String) -> Unit,
-    onSong: (Song) -> Unit, onLongSong: (Song) -> Unit, scanning: Boolean = false) {
+    onSong: (Song) -> Unit, onLongSong: (Song) -> Unit, scanning: Boolean = false,
+    excludedIds: Set<String>, onToggleExclusion: (String) -> Unit) {
     Box(Modifier.fillMaxSize()) {
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
             items(view.folders, key = { "folder:${it.id}" }) { folder ->
@@ -53,7 +54,9 @@ fun LibrarySongList(view: LibraryView, listState: LazyListState, currentId: Stri
                     existingCount = existingCounts[song.id] ?: 0,
                     modifier = Modifier.testTag("song_row_${song.id}"),
                     pathLabel = if (!view.browsing) song.folderPath.joinToString(" / ").takeIf { it.isNotBlank() } else null,
-                    isVideo = LibraryOrganization.isVideo(song.fileName, song.mimeType))
+                    isVideo = LibraryOrganization.isVideo(song.fileName, song.mimeType),
+                    excludedFromLibrary = song.id in excludedIds,
+                    onToggleLibraryExclusion = { onToggleExclusion(song.id) })
                 HorizontalDivider(color = muted.copy(alpha = 0.15f))
             }
         }

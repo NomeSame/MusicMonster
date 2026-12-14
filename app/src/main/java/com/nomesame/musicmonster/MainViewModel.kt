@@ -23,6 +23,7 @@ import com.nomesame.musicmonster.data.LanguageRepository
 import com.nomesame.musicmonster.model.AppLanguage
 import com.nomesame.musicmonster.data.PlaylistRepository
 import com.nomesame.musicmonster.data.SongRepository
+import com.nomesame.musicmonster.data.SongReferenceRepository
 import com.nomesame.musicmonster.data.floatOr
 import com.nomesame.musicmonster.data.intOr
 import com.nomesame.musicmonster.data.stringOr
@@ -35,6 +36,7 @@ import com.nomesame.musicmonster.playback.PlaybackConnection
 import com.nomesame.musicmonster.ui.theme.DefaultAccent
 import com.nomesame.musicmonster.ui.theme.PaletteEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,6 +60,24 @@ class MainViewModel(application: Application, savedState: SavedStateHandle = Sav
 
     private val playlistRepository = PlaylistRepository(prefs, application.contentResolver)
     private val songRepository = SongRepository(application, prefs)
+    private val songReferences = SongReferenceRepository(prefs)
+    private val _libraryExclusions = MutableStateFlow(songReferences.libraryExclusions())
+    val libraryExclusions = _libraryExclusions.asStateFlow()
+
+    fun toggleLibraryExclusion(id: String) {
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                val resolved = withContext(Dispatchers.IO) { songReferences.toggleLibraryExclusion(id) }
+                _libraryExclusions.value = songReferences.libraryExclusions()
+                if (MusicService.sessionToken != null) {
+                    startPlaybackService(Intent(app, MusicService::class.java)
+                        .setAction(MusicService.ACTION_UPDATE_LIBRARY_EXCLUSION)
+                        .putExtra(MusicService.EXTRA_LIBRARY_SONG_ID, resolved))
+                }
+            }
+        }
+    }
+
     val library = com.nomesame.musicmonster.state.LibraryController(
         com.nomesame.musicmonster.data.LibrarySettingsRepository(prefs), savedState, viewModelScope)
     private var libraryCatalog = com.nomesame.musicmonster.model.LibraryCatalog()
@@ -113,11 +133,12 @@ class MainViewModel(application: Application, savedState: SavedStateHandle = Sav
     val playbackConnection = PlaybackConnection(application, seekSettingsRepository::buttonsEnabled)
     val songRename = com.nomesame.musicmonster.state.SongRenameController(
         com.nomesame.musicmonster.data.SongRenameRepository(application),
-        com.nomesame.musicmonster.data.SongReferenceRepository(prefs),
+        songReferences,
         viewModelScope, ::onSongRenamed,
     )
 
     private fun onSongRenamed(old: Song, renamed: Song) {
+        _libraryExclusions.value = songReferences.libraryExclusions()
         playlists.forEach { playlist ->
             for (index in playlist.songIds.indices) if (playlist.songIds[index] == old.id) playlist.songIds[index] = renamed.id
         }
@@ -272,7 +293,10 @@ class MainViewModel(application: Application, savedState: SavedStateHandle = Sav
         _songs.value = loaded
         libraryCatalog = libraryCatalog.copy(songs = loaded)
         library.update(libraryCatalog)
-        if (complete) songSelection.retain(loaded.map { it.id })
+        if (complete) {
+            _libraryExclusions.value = songReferences.libraryExclusions()
+            songSelection.retain(loaded.map { it.id })
+        }
     }
 
     fun loadPlaylists() {

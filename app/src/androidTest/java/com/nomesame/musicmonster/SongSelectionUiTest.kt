@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.lifecycle.ViewModelStore
@@ -62,6 +63,18 @@ class SongSelectionUiTest {
     private fun enter() {
         compose.onNodeWithTag("song_row_a").performTouchInput { longClick() }
         compose.waitForIdle()
+    }
+    @Test fun leftSwipeMarksAndUnmarksALibrarySong() {
+        val song = compose.onNodeWithTag("song_row_b")
+        val excluded = SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription)
+        song.performTouchInput { swipeLeft() }
+        compose.waitUntil(5_000) { "b" in vm.libraryExclusions.value }
+        song.assert(excluded)
+        compose.runOnIdle { assertEquals(setOf("b"), vm.libraryExclusions.value) }
+        song.performTouchInput { swipeLeft() }
+        compose.waitUntil(5_000) { vm.libraryExclusions.value.isEmpty() }
+        song.assert(!excluded)
+        compose.runOnIdle { assertTrue(vm.libraryExclusions.value.isEmpty()) }
     }
     @Test fun longPressReplacesFolderPickerAndTapsSelectWithoutPlaying() {
         enter()

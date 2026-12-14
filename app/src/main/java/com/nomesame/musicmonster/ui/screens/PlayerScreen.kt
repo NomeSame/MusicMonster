@@ -106,6 +106,7 @@ fun PlayerScreen(
     val visibleSongs = library.songs
     val currentTitle = playbackConnection.nowPlayingTitle.collectAsState().value ?: stringResource(R.string.no_song_selected)
     val currentId = playbackConnection.nowPlayingId.collectAsState().value
+    val excludedIds by viewModel.libraryExclusions.collectAsState()
     val nextUpTitle by playbackConnection.nextUpTitle.collectAsState()
     val playing = playbackConnection.isPlaying.collectAsState().value
     val shuffled = playbackConnection.isShuffled.collectAsState().value
@@ -416,7 +417,8 @@ fun PlayerScreen(
                         onLongSong = { song ->
                             if (selection.active) viewModel.songSelection.toggle(song.id)
                             else viewModel.songSelection.start(song.id)
-                        }, scanning = libraryScanning)
+                        }, scanning = libraryScanning, excludedIds = excludedIds,
+                        onToggleExclusion = viewModel::toggleLibraryExclusion)
                     if (libraryScanning || library.searching) {
                         androidx.compose.material3.LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth().testTag("library_loading"), color = iconGlow)
@@ -542,8 +544,9 @@ fun PlayerScreen(
                             if (playing) {
                                 playbackConnection.pause()
                             } else {
-                                if (currentId == null && songs.isNotEmpty()) {
-                                    playbackConnection.playFromMediaId(songs.first().id)
+                                val firstEligible = songs.firstOrNull { it.id !in excludedIds }
+                                if (currentId == null && firstEligible != null) {
+                                    playbackConnection.playFromMediaId(firstEligible.id)
                                 } else {
                                     playbackConnection.play()
                                 }

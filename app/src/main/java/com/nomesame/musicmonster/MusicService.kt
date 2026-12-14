@@ -9,6 +9,7 @@ import com.nomesame.musicmonster.data.PlaybackStateRepository
 import com.nomesame.musicmonster.model.PlaybackResumeState
 import com.nomesame.musicmonster.playback.PlaybackCheckpointController
 import com.nomesame.musicmonster.data.SeekSettingsRepository
+import com.nomesame.musicmonster.data.SongReferenceRepository
 import com.nomesame.musicmonster.playback.seekWithinSong
 import com.nomesame.musicmonster.data.LanguageRepository
 import com.nomesame.musicmonster.data.MediaAppearanceRepository
@@ -114,9 +115,11 @@ class MusicService : Service() {
     private var titles: List<String> = emptyList()
     private var libraryItems: Map<String, MediaItem> = emptyMap()
     private var libraryTitles: Map<String, String> = emptyMap()
+    private var playingNamedPlaylist = false
     private val prefs: SharedPreferences by lazy {
         getSharedPreferences("music_prefs", MODE_PRIVATE)
     }
+    private val songReferences by lazy { SongReferenceRepository(prefs) }
 
     private var restoringPlayback = true
     private val externalAudio = com.nomesame.musicmonster.playback.ExternalAudioPlayback()
@@ -169,6 +172,8 @@ class MusicService : Service() {
         const val ACTION_SET_SLEEP_TIMER = "com.nomesame.musicmonster.action.SET_SLEEP_TIMER"
         const val ACTION_CANCEL_SLEEP_TIMER = "com.nomesame.musicmonster.action.CANCEL_SLEEP_TIMER"
         const val ACTION_PLAY_PLAYLIST = "com.nomesame.musicmonster.action.PLAY_PLAYLIST"
+        const val ACTION_UPDATE_LIBRARY_EXCLUSION = "com.nomesame.musicmonster.action.UPDATE_LIBRARY_EXCLUSION"
+        const val EXTRA_LIBRARY_SONG_ID = "extra_library_song_id"
         const val ACTION_REFRESH_NOTIFICATION = "com.nomesame.musicmonster.action.REFRESH_NOTIFICATION"
         const val EXTRA_SLEEP_MS = "extra_sleep_ms"
         const val EXTRA_FADE_MS = "extra_fade_ms"
@@ -270,6 +275,7 @@ class MusicService : Service() {
                 }
 
                 override fun onSkipToNext() {
+                    if (player.mediaItemCount == 0) return
                     player.seekToNextMediaItem()
                     if (player.playbackState == Player.STATE_IDLE) player.prepare()
                     if (!player.isPlaying) player.play()
@@ -279,6 +285,7 @@ class MusicService : Service() {
                 }
 
                 override fun onSkipToPrevious() {
+                    if (player.mediaItemCount == 0) return
                     player.seekToPreviousMediaItem()
                     if (player.playbackState == Player.STATE_IDLE) player.prepare()
                     if (!player.isPlaying) player.play()
@@ -429,11 +436,15 @@ class MusicService : Service() {
         catalogOnly: Boolean = false,
     ) {
         if (playerReleased) return
-        val (items, itemTitles, _) = loaded
+        val (catalogItems, itemTitles, _) = loaded
         val preserveQueue = catalogOnly || externalAudio.active
-        if (!preserveQueue) titles = itemTitles
-        libraryItems = items.associateBy { it.mediaId }
-        libraryTitles = items.zip(itemTitles).associate { it.first.mediaId to it.second }
+        libraryItems = catalogItems.associateBy { it.mediaId }
+        libraryTitles = catalogItems.zip(itemTitles).associate { it.first.mediaId to it.second }
+        val items = if (preserveQueue) emptyList() else eligibleLibraryItems()
+        if (!preserveQueue) {
+            playingNamedPlaylist = false
+            titles = items.map { libraryTitles[it.mediaId] ?: it.mediaId }
+        }
 
         if (restoreLastSession && !preserveQueue) {
             restoringPlayback = true
@@ -445,12 +456,14 @@ class MusicService : Service() {
                     val targetIndex = savedIndex.coerceAtLeast(0)
                     val targetPosition = if (savedIndex >= 0) lastPos.coerceAtLeast(0L) else 0L
                     player.setMediaItems(items, targetIndex, targetPosition)
+                }
+                if (catalogItems.isNotEmpty()) {
                     player.shuffleModeEnabled = shuffleWasOn
                     if (shuffleWasOn) reshufflePlaylist()
                     session.setShuffleMode(if (shuffleWasOn) PlaybackStateCompat.SHUFFLE_MODE_ALL
                         else PlaybackStateCompat.SHUFFLE_MODE_NONE)
-                    player.prepare()
                 }
+                if (items.isNotEmpty()) player.prepare()
             } finally {
                 restoringPlayback = false
             }
@@ -477,10 +490,15 @@ class MusicService : Service() {
      * library was still loading.
      */
     private fun startPlayback(mediaId: String?) {
-        if (externalAudio.active && mediaId != null && libraryItems.containsKey(mediaId)) {
-            titles = libraryItems.keys.map { libraryTitles[it] ?: it }
-            player.setMediaItems(libraryItems.values.toList())
-            externalAudio.leave()
+        if (mediaId != null) {
+            if (mediaId in songReferences.libraryExclusions()) return
+            if ((playingNamedPlaylist || externalAudio.active) && mediaId in libraryItems) {
+                val items = eligibleLibraryItems()
+                titles = items.map { libraryTitles[it.mediaId] ?: it.mediaId }
+                player.setMediaItems(items)
+                externalAudio.leave()
+                playingNamedPlaylist = false
+            }
         }
         // A catalog refresh never changes a live queue. A later explicit play can select a new item.
         if (mediaId != null && (0 until player.mediaItemCount).none { player.getMediaItemAt(it).mediaId == mediaId }) {
@@ -571,8 +589,10 @@ class MusicService : Service() {
                 if (player.getMediaItemAt(index).mediaId == oldId) title else titles.getOrElse(index) { "" }
             }
             val oldItem = libraryItems[oldId]
-            libraryItems = libraryItems - oldId + (id to (oldItem ?: MediaItem.Builder().build())
-                .buildUpon().setMediaId(id).setUri(uri).build())
+            val renamed = (oldItem ?: MediaItem.Builder().build()).buildUpon().setMediaId(id).setUri(uri).build()
+            libraryItems = libraryItems.entries.associate { (key, item) ->
+                if (key == oldId) id to renamed else key to item
+            } + (id to renamed)
             libraryTitles = libraryTitles - oldId + (id to title)
             // Source replacement emits intermediate callbacks before the original position is restored.
             restoringPlayback = true
@@ -581,10 +601,16 @@ class MusicService : Service() {
             } finally {
                 restoringPlayback = false
             }
+            updateLibraryExclusion(id)
             savePlaybackState()
             updateSessionMetadata()
             setPlaybackState(player.isPlaying)
             updateNotification(player.isPlaying)
+            return START_STICKY
+        }
+        if (intent?.action == ACTION_UPDATE_LIBRARY_EXCLUSION) {
+            val id = intent.getStringExtra(EXTRA_LIBRARY_SONG_ID) ?: return START_STICKY
+            updateLibraryExclusion(id)
             return START_STICKY
         }
         if (intent?.action == ACTION_TOGGLE_SHUFFLE) {
@@ -909,6 +935,7 @@ class MusicService : Service() {
         }
         if (resolved.isEmpty()) return
         externalAudio.leave()
+        playingNamedPlaylist = true
         val items = resolved.map { it.first }
         titles = resolved.map { it.second }
         player.setMediaItems(items, startIndex, 0L)
@@ -920,6 +947,33 @@ class MusicService : Service() {
         updateSessionMetadata()
         setPlaybackState(true)
         updateNotification(true)
+    }
+
+    private fun eligibleLibraryItems(): List<MediaItem> {
+        val excluded = songReferences.libraryExclusions()
+        return libraryItems.values.filterNot { it.mediaId in excluded }
+    }
+
+    private fun updateLibraryExclusion(id: String) {
+        if (playingNamedPlaylist || externalAudio.active) return
+        val existing = (0 until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).mediaId == id }
+        if (id in songReferences.libraryExclusions()) {
+            if (existing == null) return
+            if (player.mediaItemCount == 1) player.pause()
+            titles = titles.filterIndexed { index, _ -> index != existing }
+            player.removeMediaItem(existing)
+        } else {
+            if (existing != null) return
+            val item = libraryItems[id] ?: return
+            val before = libraryItems.keys.takeWhile { it != id }.toHashSet()
+            val index = (0 until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).mediaId !in before }
+                ?: player.mediaItemCount
+            titles = titles.toMutableList().apply { add(index, libraryTitles[id] ?: id) }
+            player.addMediaItem(index, item)
+        }
+        updateSessionMetadata()
+        setPlaybackState(player.isPlaying)
+        updateNotification(player.isPlaying)
     }
 
     private fun reshufflePlaylist() {

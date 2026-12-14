@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="library_exclude_song">Skip during library playback</string>
+    <string name="library_include_song">Include in library playback</string>
+    <string name="library_song_excluded">Skipped during library playback</string>
     <string name="playlist_reorder_song">Reorder song</string>
     <string name="playlist_move_up">Move up</string>
     <string name="playlist_move_down">Move down</string>

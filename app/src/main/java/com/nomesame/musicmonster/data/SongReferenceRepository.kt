@@ -40,6 +40,17 @@ class SongReferenceRepository(private val prefs: SharedPreferences) {
         runCatching { JSONObject(it) }.getOrNull()
     }
 
+    fun libraryExclusions(): Set<String> =
+        runCatching { prefs.getStringSet(LIBRARY_EXCLUSIONS, null)?.toSet() }.getOrNull().orEmpty()
+
+    fun toggleLibraryExclusion(id: String): String = exclusive {
+        val current = libraryExclusions()
+        val resolved = playbackId(id)
+        val updated = if (resolved in current) current - resolved else current + resolved
+        prefs.edit().putStringSet(LIBRARY_EXCLUSIONS, updated.toSet()).apply()
+        resolved
+    }
+
     fun remap(oldId: String, newId: String): Boolean = exclusive {
         val editor = prefs.edit()
         val raw = prefs.stringOr("playlists_json", null)
@@ -53,6 +64,10 @@ class SongReferenceRepository(private val prefs: SharedPreferences) {
             editor.putString("playlists_json", array.toString())
         }
         if (prefs.stringOr("last_song_id", null) == oldId) editor.putString("last_song_id", newId)
+        val excluded = libraryExclusions()
+        if (oldId != newId && oldId in excluded) {
+            editor.putStringSet(LIBRARY_EXCLUSIONS, excluded - oldId + newId)
+        }
         if (pending()?.optString("old") == oldId) editor.remove(PENDING)
         val committed = editor.commit()
         if (committed && oldId != newId) {
@@ -69,6 +84,7 @@ class SongReferenceRepository(private val prefs: SharedPreferences) {
 
     private companion object {
         const val PENDING = "pending_file_rename"
+        const val LIBRARY_EXCLUSIONS = "library_excluded_song_ids"
         val lock = Any()
         // Only in-flight snapshots need aliases; process restart has no old checkpoint workers.
         val renamedIds = java.util.WeakHashMap<SharedPreferences, MutableMap<String, String>>()
